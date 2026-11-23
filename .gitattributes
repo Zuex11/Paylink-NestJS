@@ -1,0 +1,4 @@
+# Keep LF line endings in the repo and on every checkout, so Linux CI, Docker
+# and Prettier behave the same on Windows laptops.
+* text=auto eol=lf
+*.docx binary

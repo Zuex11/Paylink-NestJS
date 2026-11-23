@@ -1,8 +1,8 @@
-# Nestjs specific
-/dist
-/node_modules
-/build
-/tmp
+# Dependencies and build output (any folder, e.g. api/node_modules)
+node_modules/
+dist/
+build/
+coverage/
 
 # Logs
 logs
@@ -13,12 +13,31 @@ yarn-debug.log*
 yarn-error.log*
 lerna-debug.log*
 
-# dotenv environment variable files
+# Environment files (real values never go in git; see .env.example)
 .env
 .env.development
 .env.test
 .env.production
 
-# temp directory
+# Local machine-specific settings
+.npmrc
+
+# Temp directories
+/tmp
 .temp
 .tmp
+
+# AI assistant instructions (kept local, not part of the graded repo)
+CLAUDE.md
+
+# Local helper tools (docx export) — not part of the PayLink system
+tools/node_modules/
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Office lock files
+~$*
