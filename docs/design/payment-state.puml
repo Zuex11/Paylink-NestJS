@@ -1,0 +1,43 @@
+@startuml payment-state
+title PayLink — Payment life cycle (brief §2.5)
+hide empty description
+
+[*] --> Initiated
+
+Initiated --> FundsHeld : Fraud checks pass and\nwallet has enough funds
+Initiated --> Rejected : Fraud check fails or\nfunds are insufficient
+FundsHeld --> SentToBiller : Request sent to biller
+SentToBiller --> Completed : Biller confirms
+SentToBiller --> Failed : Biller refuses
+SentToBiller --> Unknown : No answer within\nthe timeout
+Unknown --> Completed : Biller later confirms\n(callback, retry or settlement file)
+Unknown --> Failed : Biller later refuses, or\nreconciliation finds no payment
+Failed --> Refunded : Hold released to the wallet
+
+Completed --> [*]
+Rejected --> [*]
+Refunded --> [*]
+
+note right of Initiated
+  Fraud checks (§2.2 step 4):
+  daily limit, number of payments in
+  the last minute, blocked account
+end note
+
+note right of FundsHeld
+  Total moved from available balance
+  to held balance (§2.2 step 5)
+end note
+
+note left of Completed
+  Hold becomes final charge, fee income
+  credited, agent commission recorded
+  (§2.2 step 7)
+end note
+
+note right of Unknown
+  Never refunded automatically: money is
+  returned only once the system is sure
+  the biller did not receive it (§2.5)
+end note
+@enduml
