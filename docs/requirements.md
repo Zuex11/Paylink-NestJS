@@ -3,6 +3,19 @@
 > Draft, AI-assisted (Claude Opus 5.5). Reviewed and corrected by the team.
 > Scope: all 28 functional requirements (FR-1 to FR-28), as 50 user stories.
 
+## Problem summary
+
+PayLink is an Egyptian bill-payment company. Its mobile app and agents' shops are used by customers to pay home bills, whether electricity, water, mobile or internet, from a digital wallet instead of queuing at the utility office. PayLink makes money from a service fee on each payment and pays part of it to agents as commission. The complex part is that any step of a payment can fail, so the system must handle failures safely. For example, no customer should be charged twice, or charged for a payment the biller never received. We are building the backend that handles these payments correctly and can easily add new billers.
+
+## Stakeholders
+
+- **Customer**: the person paying the bills.
+- **Agent**: the shop owner with a PayLink terminal.
+- **Biller**: the utility company that receives the payment (e.g. ElectroCo).
+- **Support employee**: PayLink staff who help customers.
+- **Admin**: PayLink staff who run the system.
+- **PayLink management**: the owners of the business.
+
 ## User stories summary
 
 | ID | User Story | Priority | Source |
@@ -170,7 +183,7 @@
 | Description | **As a** customer, **I want to** top up my wallet with a (simulated) card **so that** I can pay bills. |
 | Pre condition | The customer's account is `active`. |
 | Post condition | The available balance increased by the top-up amount, and one top-up ledger entry was created. |
-| Acceptance Criteria | **Given** an active customer with 0.00 available<br>**When** they top up 500.00 with a card the simulated card service approves<br>**Then** available becomes 500.00 and one ledger entry of +500.00 (type `TOPUP_CARD`) is created. |
+| Acceptance Criteria | **Given** an active customer with 0.00 available<br>**When** they top up 500.00 with a card the simulated card service approves<br>**Then** available becomes 500.00 and one ledger entry of +500.00 (type `TOPUP`) is created. |
 
 **Normal scenario**
 
@@ -328,7 +341,7 @@
 
 | Actor Action | System Response |
 |---|---|
-| Customer completes a 500.00 card top-up. | System writes a ledger entry: +500.00, `TOPUP_CARD`, its reference, time, and actor = the customer. |
+| Customer completes a 500.00 card top-up. | System writes a ledger entry: +500.00, `TOPUP`, its reference, time, and actor = the customer. |
 | Support employee searches by that reference. | System shows the ledger entry with all its fields. |
 
 **Exceptional scenario**
@@ -603,7 +616,7 @@
 
 | Actor Action | System Response |
 |---|---|
-| Customer clicks **Pay** on the 352.50 inquiry result. | System creates the payment (`Initiated`) and checks the funds (and, later, the fraud checks of FR-18 and FR-19). |
+| Customer clicks **Pay** on the 352.50 inquiry result. | System creates the payment (`Initiated`), runs the fraud checks (US-36 to US-38), then checks the funds. |
 | | System moves 352.50 from available to held (`FundsHeld`) and records the ledger entries. |
 | | System sends the payment to ElectroCo with a unique reference (`SentToBiller`). |
 | | ElectroCo confirms. The system turns the hold into a final charge, credits the 2.50 fee to fee income (`Completed`), and shows "Payment successful" with the reference. |

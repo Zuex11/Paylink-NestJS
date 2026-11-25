@@ -1,0 +1,115 @@
+@startuml sequence-pay-a-bill
+title PayLink — Sequence: pay a bill (US-22)
+autonumber
+hide footbox
+
+actor Customer
+participant "Payment Processing" as PP
+participant "Fees and Commissions" as FEES
+participant "Fraud Checks" as FC
+participant "Accounts and Wallet" as AW
+participant "Audit" as AUD
+participant "Biller Integration" as BI
+participant "Biller\n(e.g. ElectroCo)" as Biller
+participant "Notifications" as NOTIF
+
+note over Customer, PP
+  Precondition: the customer is signed in (US-50) and has run
+  a bill inquiry (US-19): amount 350.00, fee 2.50, total 352.50 EGP.
+end note
+
+Customer -> PP : pay(service, inputValues, amount 350.00, idempotencyKey)
+
+== Idempotency (US-27) ==
+PP -> PP : look up idempotencyKey
+break key already used
+  PP --> Customer : same request → the original payment and its current result\ndifferent request → IDEMPOTENCY_KEY_REUSED
+end
+
+== Re-check the bill and validate (US-23, US-24) ==
+PP -> BI : inquire(service, inputValues)
+BI -> Biller : bill inquiry
+Biller --> BI : amount due 350.00
+BI --> PP : amount due 350.00
+break amount changed since the inquiry
+  PP --> Customer : BILL_AMOUNT_CHANGED with the new amount, fee and total\n(no payment created, no money held)
+end
+PP -> PP : validate the amount against the service limits\nand the partial-payment setting
+break amount not allowed
+  PP --> Customer : PARTIAL_PAYMENT_NOT_ALLOWED / AMOUNT_EXCEEDS_BILL /\nservice-limit error (no payment created)
+end
+
+== Fee and total (US-34, US-35) ==
+PP -> FEES : calculateFee(ELECTRICITY, 350.00)
+FEES --> PP : fee 2.50 (0.00 during a promotion)
+PP -> PP : create Payment (reference, idempotencyKey,\namount 350.00, fee 2.50, total 352.50)\nstate = Initiated
+
+== Fraud checks (US-36, US-37, US-38) ==
+PP -> FC : check(payment)
+FC -> AW : account status and verification level
+AW --> FC : details
+FC -> PP : payments today and in the last 60 s
+PP --> FC : counts
+FC --> PP : passed / failed(reason)
+break a fraud check failed
+  PP -> PP : state = Rejected (reason)
+  PP --> Customer : Rejected with the reason\n(the biller is never called)
+end
+
+== Hold the money (US-25, US-26) ==
+PP -> AW : hold(wallet, 352.50, reference)
+note right of AW
+  The wallet is locked: one hold at a time (US-26).
+  Adds ledger entries AVAILABLE −352.50 and HELD +352.50.
+  No balance is ever overwritten.
+end note
+AW --> PP : held / INSUFFICIENT_FUNDS
+break not enough available balance
+  PP -> PP : state = Rejected (INSUFFICIENT_FUNDS)
+  PP --> Customer : Rejected: insufficient balance\n(the biller is never called)
+end
+PP -> AUD : record(who: customer, what: hold 352.50 + reference,\nwhy: bill payment) (US-46)
+PP -> PP : state = FundsHeld
+
+== Call the biller (10 s timeout) ==
+PP -> PP : state = SentToBiller
+PP -> BI : send(payment, reference)
+BI -> Biller : payment with its unique reference
+alt biller confirms
+  Biller --> BI : paid
+  BI --> PP : confirmed
+  PP -> AW : charge(reference)
+  note right of AW
+    Adds ledger entries: HELD −352.50,
+    fee income +2.50, owed to the biller +350.00.
+    Agent commission: only when an agent
+    pays for a customer (US-40), not shown here.
+  end note
+  AW --> PP : charged
+  PP -> AUD : record(who: system, what: charge 352.50 + fee 2.50\n+ reference, why: biller confirmed) (US-46)
+  PP -> PP : state = Completed
+  PP ->> NOTIF : PAYMENT_COMPLETED event
+  PP --> Customer : Payment successful + reference
+  NOTIF ->> Customer : SMS + push (+ email if given) (US-43)
+else biller refuses
+  Biller --> BI : refused(reason)
+  BI --> PP : refused(reason)
+  PP -> PP : state = Failed (reason)
+  PP ->> NOTIF : PAYMENT_FAILED event
+  PP --> Customer : Payment failed; the held money is returned\n(see sequence-refund-a-failed-payment.puml)
+  NOTIF ->> Customer : SMS + push (+ email if given) (US-43)
+else no answer within 10 s
+  BI --> PP : timeout
+  PP -> PP : state = Unknown\nschedule a re-query (after 1, 5 and 15 min)
+  PP --> Customer : Processing: the result will follow (US-30)
+  note right of PP
+    The money stays held.
+    Unknown is never refunded automatically.
+  end note
+end
+
+note over PP, NOTIF
+  ->> = asynchronous: the customer's response never waits
+  for notifications, and a notification failure never affects the payment (US-44).
+end note
+@enduml

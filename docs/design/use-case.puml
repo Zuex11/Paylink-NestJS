@@ -1,0 +1,127 @@
+@startuml use-case
+title PayLink — Use-case diagram
+left to right direction
+skinparam packageStyle rectangle
+
+actor Customer
+actor Agent
+actor Support
+actor Admin
+actor Biller <<external system>>
+actor Scheduler <<external system>>
+
+rectangle PayLink {
+
+  package "Accounts and Wallet" {
+    usecase "Register account\nUS-01" as UC01
+    usecase "Verify phone with OTP\nUS-02" as UC02
+    usecase "Sign in\nUS-50" as UC03
+    usecase "View wallet balance\nUS-03" as UC04
+    usecase "View transaction history\nUS-04" as UC05
+    usecase "Top up with a card\nUS-05, 06, 09, 10" as UC06
+    usecase "Agent cash top-up\nUS-07, 08, 09" as UC07
+    usecase "Submit ID for verification\nUS-39" as UC08
+    usecase "Review ID verification\nUS-39" as UC09
+    usecase "Create another admin\nUS-13" as UC10
+    usecase "Block or unblock an account\nUS-42" as UC11
+  }
+
+  package "Biller Catalog" {
+    usecase "Manage billers and services\nUS-14, 15, 16, 17" as UC12
+    usecase "View billers and required input fields\nUS-18" as UC13
+  }
+
+  package "Payment Processing" {
+    usecase "Bill inquiry\nUS-19, 20, 21" as UC14
+    usecase "Pay a bill\nUS-22–27, 33" as UC15
+    usecase "Pay a bill for a customer\nUS-40" as UC16
+    usecase "Refund a failed payment\nUS-29, 31" as UC17
+    usecase "Re-check Unknown payment\nUS-30, 31" as UC18
+    usecase "Request a refund\nUS-48" as UC19
+    usecase "Decide refund request\nUS-48" as UC20
+    usecase "Search payment by reference\nUS-41" as UC21
+    usecase "View daily totals\nUS-49" as UC22
+  }
+
+  package "Biller Integration" {
+    usecase "Receive TopUpNet callback\nUS-32" as UC23
+  }
+
+  package "Fees and Commissions" {
+    usecase "Calculate fee\nUS-34, 35" as UC24
+    usecase "Edit fees and limits\nUS-45" as UC25
+  }
+
+  package "Fraud Checks" {
+    usecase "Run fraud checks\nUS-36, 37, 38" as UC26
+  }
+
+  package "Notifications" {
+    usecase "Send notification\nUS-43, 44" as UC27
+  }
+
+  package "Reconciliation" {
+    usecase "Reconcile daily settlement file\nUS-47" as UC28
+    usecase "Review reconciliation differences\nUS-47" as UC29
+  }
+
+  package "Audit" {
+    usecase "View audit log\nUS-46" as UC30
+  }
+}
+
+note "Not use cases: rules the system always follows\nUS-11, US-12 (ledger) and US-28 (allowed states)\nare shown in domain-class.puml and payment-state.puml." as N1
+
+' Customer
+Customer --> UC01
+Customer --> UC02
+Customer --> UC03
+Customer --> UC04
+Customer --> UC05
+Customer --> UC06
+Customer --> UC08
+Customer --> UC13
+Customer --> UC14
+Customer --> UC15
+Customer --> UC19
+Customer --> UC27
+
+' Agent
+Agent --> UC03
+Agent --> UC07
+Agent --> UC16
+
+' Support
+Support --> UC03
+Support --> UC09
+Support --> UC11
+Support --> UC20
+Support --> UC21
+Support --> UC29
+Support --> UC30
+
+' Admin
+Admin --> UC03
+Admin --> UC10
+Admin --> UC12
+Admin --> UC22
+Admin --> UC25
+
+' Secondary actors
+UC14 --> Biller
+UC15 --> Biller
+UC18 --> Biller
+UC23 <-- Biller
+UC28 <-- Biller
+UC18 <-- Scheduler
+UC27 <-- Scheduler
+UC28 <-- Scheduler
+
+' include / extend (only where a story requires them)
+UC15 ..> UC26 : <<include>>
+UC15 ..> UC24 : <<include>>
+UC14 ..> UC24 : <<include>>
+UC16 ..> UC15 : <<include>>
+UC17 ..> UC15 : <<extend>>\n[biller refuses]
+UC17 ..> UC18 : <<extend>>\n[biller refuses or\nno such payment]
+@enduml

@@ -1,0 +1,60 @@
+@startuml sequence-refund-a-failed-payment
+title PayLink — Sequence: refund a failed payment (US-29, US-31)
+autonumber
+hide footbox
+
+actor Customer
+participant "Payment Processing" as PP
+participant "Biller Integration" as BI
+participant "Accounts and Wallet" as AW
+participant "Audit" as AUD
+participant "Notifications" as NOTIF
+
+note over PP, AW
+  Example (US-29): an AquaCo payment with 122.50 held
+  (available 877.50, held 122.50).
+end note
+
+== The payment becomes Failed ==
+alt during the payment: the biller refuses (US-29)
+  BI --> PP : refused(biller code)
+  note right of PP
+    Continues the "biller refuses" branch
+    of sequence-pay-a-bill.puml.
+    State was SentToBiller.
+  end note
+else later: an Unknown payment is resolved as refused (US-31)
+  BI --> PP : re-query result: refused / no such payment
+  note right of PP
+    State was Unknown. Also when reconciliation
+    finds no such payment (US-31).
+  end note
+end
+PP -> PP : map the biller code to a reason\n(unrecognised code → "Biller refused the payment (code X)", logged)
+PP -> PP : state = Failed (reason)
+
+== Return the held money ==
+PP -> AW : release(reference, 122.50)
+note right of AW
+  Adds RELEASE ledger entries:
+  HELD −122.50 and AVAILABLE +122.50.
+  No balance is overwritten.
+  No fee is credited to PayLink (US-29).
+end note
+AW --> PP : released
+PP -> AUD : record(who: system, what: release 122.50 + reference,\nwhy: biller refused (reason))
+PP -> PP : state = Refunded
+
+PP ->> NOTIF : REFUND event
+NOTIF ->> Customer : SMS + push (+ email if given) (US-43)
+
+note over PP, NOTIF
+  Result: available 1,000.00, held 0.00 (US-29). Refunded is final.
+  Failed → Refunded is the only refund path: Unknown and
+  SentToBiller are never refunded directly (US-31).
+end note
+note over Customer, AUD
+  Not this flow: refunding a Completed payment (US-48) needs a refund
+  request approved by support, and the payment stays Completed.
+end note
+@enduml

@@ -1,0 +1,284 @@
+@startuml er-diagram
+title PayLink — ER diagram (PostgreSQL)
+hide circle
+skinparam linetype ortho
+
+entity user_accounts {
+  * id : UUID <<PK>>
+  --
+  * phone_number : VARCHAR <<UK>>
+  * password_hash : VARCHAR
+  email : VARCHAR
+  * role : VARCHAR [CUSTOMER, AGENT, SUPPORT, ADMIN]
+  * status : VARCHAR [PENDING_VERIFICATION, ACTIVE, BLOCKED]
+  verification_level : VARCHAR [BASIC, VERIFIED]
+  * failed_sign_in_count : INT
+  sign_in_locked_until : TIMESTAMPTZ
+  payments_blocked_until : TIMESTAMPTZ
+}
+
+entity verification_requests {
+  * id : UUID <<PK>>
+  --
+  * user_account_id : UUID <<FK>>
+  * simulated_id_number : VARCHAR
+  * status : VARCHAR [PENDING, APPROVED, REJECTED]
+  reason : TEXT
+  * created_at : TIMESTAMPTZ
+  decided_at : TIMESTAMPTZ
+}
+
+entity wallets {
+  * id : UUID <<PK>>
+  --
+  * kind : VARCHAR [CUSTOMER, AGENT_FLOAT, FEE_INCOME, BILLER_PAYABLE]
+  user_account_id : UUID <<FK>> <<UK>>
+  biller_id : UUID <<FK>> <<UK>>
+}
+
+entity ledger_entries {
+  * id : UUID <<PK>>
+  --
+  * wallet_id : UUID <<FK>>
+  * transaction_ref : VARCHAR
+  * bucket : VARCHAR [AVAILABLE, HELD, OWED]
+  * amount : NUMERIC(14,2)
+  * currency : CHAR(3) = 'EGP'
+  * type : VARCHAR [TOPUP, HOLD, RELEASE, CHARGE, FEE, COMMISSION, REFUND, REVERSAL]
+  * reason : TEXT
+  * created_at : TIMESTAMPTZ
+}
+
+entity top_ups {
+  * id : UUID <<PK>>
+  --
+  * idempotency_key : VARCHAR <<UK>>
+  * wallet_id : UUID <<FK>>
+  agent_id : UUID <<FK>>
+  * method : VARCHAR [CARD, AGENT_CASH]
+  * amount : NUMERIC(14,2)
+  * currency : CHAR(3) = 'EGP'
+  card_last4 : CHAR(4)
+  * status : VARCHAR [COMPLETED, DECLINED, REJECTED]
+  * created_at : TIMESTAMPTZ
+}
+
+entity billers {
+  * id : UUID <<PK>>
+  --
+  * name : VARCHAR
+  * category : VARCHAR [ELECTRICITY, WATER, MOBILE, INTERNET]
+  * integration_type : VARCHAR [REST_JSON, SOAP_XML, ASYNC_CALLBACK, BATCH_CSV]
+  * status : VARCHAR [ACTIVE, DISABLED, DELETED]
+}
+
+entity biller_services {
+  * id : UUID <<PK>>
+  --
+  * biller_id : UUID <<FK>>
+  * name : VARCHAR
+  * min_amount : NUMERIC(14,2)
+  * max_amount : NUMERIC(14,2)
+  * allows_partial_payment : BOOLEAN
+  * amount_source : VARCHAR [BILL_INQUIRY, CUSTOMER_ENTERED]
+  * status : VARCHAR [ACTIVE, DISABLED, DELETED]
+}
+
+entity input_fields {
+  * id : UUID <<PK>>
+  --
+  * biller_service_id : UUID <<FK>>
+  * name : VARCHAR
+  * type : VARCHAR
+  * required : BOOLEAN
+  * validation_rule : VARCHAR
+}
+
+entity payments {
+  * id : UUID <<PK>>
+  --
+  * reference : VARCHAR <<UK>>
+  * idempotency_key : VARCHAR <<UK>>
+  * customer_id : UUID <<FK>>
+  agent_id : UUID <<FK>>
+  * biller_service_id : UUID <<FK>>
+  * wallet_id : UUID <<FK>>
+  * input_values : JSONB
+  * amount : NUMERIC(14,2)
+  * fee : NUMERIC(14,2)
+  * total : NUMERIC(14,2)
+  commission : NUMERIC(14,2)
+  * currency : CHAR(3) = 'EGP'
+  * state : VARCHAR [Initiated, FundsHeld, SentToBiller, Completed, Rejected, Failed, Unknown, Refunded]
+  reason : TEXT
+  * requery_count : INT
+  next_requery_at : TIMESTAMPTZ
+  * created_at : TIMESTAMPTZ
+}
+
+entity payment_state_changes {
+  * id : UUID <<PK>>
+  --
+  * payment_id : UUID <<FK>>
+  from_state : VARCHAR
+  * to_state : VARCHAR
+  * reason : TEXT
+  * at : TIMESTAMPTZ
+}
+
+entity refund_requests {
+  * id : UUID <<PK>>
+  --
+  * payment_id : UUID <<FK>> <<UK>>
+  * reason : TEXT
+  * status : VARCHAR [PENDING, APPROVED, REJECTED]
+  decision_reason : TEXT
+  * requested_at : TIMESTAMPTZ
+  decided_at : TIMESTAMPTZ
+}
+
+entity fee_rules {
+  * id : UUID <<PK>>
+  --
+  * category : VARCHAR <<UK>> [ELECTRICITY, WATER, MOBILE, INTERNET]
+  * rule_type : VARCHAR [FIXED, PERCENTAGE, TIERED]
+  fee : NUMERIC(14,2)
+  rate : NUMERIC(7,4)
+  minimum_fee : NUMERIC(14,2)
+  threshold : NUMERIC(14,2)
+  fee_up_to_threshold : NUMERIC(14,2)
+  fee_above_threshold : NUMERIC(14,2)
+}
+
+entity promotions {
+  * id : UUID <<PK>>
+  --
+  * biller_id : UUID <<FK>>
+  * start_date : DATE
+  * end_date : DATE
+}
+
+entity business_settings {
+  * id : INT <<PK>> (single row)
+  --
+  * min_payment : NUMERIC(14,2)
+  * max_payment : NUMERIC(14,2)
+  * daily_limit_basic : NUMERIC(14,2)
+  * daily_limit_verified : NUMERIC(14,2)
+  * min_top_up : NUMERIC(14,2)
+  * max_top_up : NUMERIC(14,2)
+  * velocity_max_attempts : INT
+  * velocity_window_seconds : INT
+  * velocity_block_minutes : INT
+  * commission_rate : NUMERIC(7,4)
+  * biller_timeout_seconds : INT
+  * requery_delays_minutes : INT[] = {1, 5, 15}
+  * notification_max_retries : INT = 3
+  * notification_retry_delays_seconds : INT[] = {30, 300, 900}
+  * callback_timeout_minutes : INT = 30
+}
+
+entity notifications {
+  * id : UUID <<PK>>
+  --
+  * user_account_id : UUID <<FK>>
+  * event : VARCHAR [PAYMENT_COMPLETED, PAYMENT_FAILED, TOP_UP, REFUND]
+  * channel : VARCHAR [SMS, PUSH, EMAIL]
+  * status : VARCHAR [PENDING, DELIVERED, UNDELIVERED]
+  * attempts : INT
+  next_retry_at : TIMESTAMPTZ
+}
+
+entity message_templates {
+  * id : UUID <<PK>>
+  --
+  * event : VARCHAR
+  * channel : VARCHAR [SMS, PUSH, EMAIL]
+  * text : TEXT
+}
+
+entity settlement_files {
+  * id : UUID <<PK>>
+  --
+  * biller_id : UUID <<FK>>
+  * business_date : DATE
+  * received_at : TIMESTAMPTZ
+  * matched_count : INT
+}
+
+entity settlement_lines {
+  * id : UUID <<PK>>
+  --
+  * settlement_file_id : UUID <<FK>>
+  * reference : VARCHAR
+  * amount : NUMERIC(14,2)
+  * currency : CHAR(3) = 'EGP'
+  * date : DATE
+}
+
+entity reconciliation_differences {
+  * id : UUID <<PK>>
+  --
+  * settlement_file_id : UUID <<FK>>
+  payment_id : UUID <<FK>>
+  settlement_line_id : UUID <<FK>>
+  * type : VARCHAR [FAILED_BUT_RECEIVED, COMPLETED_MISSING, AMOUNT_MISMATCH, UNKNOWN_REFERENCE]
+}
+
+entity audit_records {
+  * id : UUID <<PK>>
+  --
+  * actor : VARCHAR
+  * action : VARCHAR
+  * entity_type : VARCHAR
+  * entity_id : VARCHAR
+  old_value : TEXT
+  new_value : TEXT
+  * reason : TEXT
+  * at : TIMESTAMPTZ
+}
+
+note bottom of wallets
+  No balance column: balances are the sum of
+  ledger_entries per wallet and bucket.
+end note
+
+note as NU
+  Composite unique keys:
+  input_fields (biller_service_id, name)
+  message_templates (event, channel)
+  settlement_files (biller_id, business_date)
+  * = NOT NULL; unmarked columns are nullable.
+end note
+
+' Accounts and wallet
+user_accounts |o--o| wallets : owns
+billers ||--o| wallets : payable
+wallets ||--o{ ledger_entries
+user_accounts ||--o{ verification_requests : submits
+wallets ||--o{ top_ups : credited by
+user_accounts |o--o{ top_ups : agent
+
+' Biller catalog
+billers ||--|{ biller_services
+biller_services ||--|{ input_fields
+billers ||--o{ promotions : zero fee
+
+' Payments
+user_accounts ||--o{ payments : customer
+user_accounts |o--o{ payments : agent
+biller_services ||--o{ payments
+wallets ||--o{ payments : paid from
+payments ||--|{ payment_state_changes
+payments ||--o| refund_requests
+
+' Notifications
+user_accounts ||--o{ notifications
+
+' Reconciliation
+billers ||--o{ settlement_files
+settlement_files ||--o{ settlement_lines
+settlement_files ||--o{ reconciliation_differences
+payments |o--o{ reconciliation_differences
+settlement_lines |o--o{ reconciliation_differences
+@enduml

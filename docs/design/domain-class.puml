@@ -1,0 +1,297 @@
+@startuml domain-class
+title PayLink — Domain class diagram
+hide empty members
+skinparam classAttributeIconSize 0
+skinparam packageStyle rectangle
+skinparam nodesep 25
+
+class Money <<value>> {
+  amount : Decimal
+  currency : String = "EGP"
+}
+
+package "Accounts and Wallet" {
+  class UserAccount {
+    id : UUID
+    phoneNumber : String
+    passwordHash : String
+    email : String [0..1]
+    role : CUSTOMER | AGENT | SUPPORT | ADMIN
+    status : PENDING_VERIFICATION | ACTIVE | BLOCKED
+    verificationLevel : BASIC | VERIFIED [customers only]
+    failedSignInCount : int
+    signInLockedUntil : DateTime [0..1]
+    paymentsBlockedUntil : DateTime [0..1]
+  }
+
+  class VerificationRequest {
+    id : UUID
+    simulatedIdNumber : String
+    status : PENDING | APPROVED | REJECTED
+    reason : String [0..1]
+    createdAt : DateTime
+    decidedAt : DateTime [0..1]
+  }
+
+  class Wallet {
+    id : UUID
+    kind : CUSTOMER | AGENT_FLOAT | FEE_INCOME | BILLER_PAYABLE
+    availableBalance() : Money
+    heldBalance() : Money
+  }
+
+  class LedgerEntry <<immutable>> {
+    id : UUID
+    transactionRef : String
+    bucket : AVAILABLE | HELD | OWED
+    amount : Money
+    type : TOPUP | HOLD | RELEASE | CHARGE | FEE | COMMISSION | REFUND | REVERSAL
+    reason : String
+    createdAt : DateTime
+  }
+
+  class TopUp {
+    id : UUID
+    idempotencyKey : String
+    method : CARD | AGENT_CASH
+    amount : Money
+    cardLast4 : String [0..1]
+    status : COMPLETED | DECLINED | REJECTED
+    createdAt : DateTime
+  }
+
+  note bottom of Wallet
+    Balances are computed: the sum of the
+    wallet's ledger entries per bucket.
+    No balance column is ever overwritten.
+  end note
+}
+
+package "Biller Catalog" {
+  class Biller {
+    id : UUID
+    name : String
+    category : ELECTRICITY | WATER | MOBILE | INTERNET
+    integrationType : REST_JSON | SOAP_XML | ASYNC_CALLBACK | BATCH_CSV
+    status : ACTIVE | DISABLED | DELETED
+  }
+
+  class BillerService {
+    id : UUID
+    name : String
+    minAmount : Money
+    maxAmount : Money
+    allowsPartialPayment : boolean
+    amountSource : BILL_INQUIRY | CUSTOMER_ENTERED
+    status : ACTIVE | DISABLED | DELETED
+  }
+
+  class InputField {
+    name : String
+    type : String
+    required : boolean
+    validationRule : String
+  }
+}
+
+package "Payment Processing" {
+  enum PaymentState {
+    Initiated
+    FundsHeld
+    SentToBiller
+    Completed
+    Rejected
+    Failed
+    Unknown
+    Refunded
+  }
+
+  class Payment {
+    id : UUID
+    reference : String
+    idempotencyKey : String
+    inputValues : Map
+    amount : Money
+    fee : Money
+    total : Money
+    commission : Money [0..1]
+    state : PaymentState
+    reason : String [0..1]
+    requeryCount : int
+    nextRequeryAt : DateTime [0..1]
+    createdAt : DateTime
+    reject(reason)
+    hold()
+    sendToBiller()
+    confirm()
+    refuse(reason)
+    timeOut()
+    release()
+  }
+
+  class PaymentStateChange {
+    fromState : PaymentState
+    toState : PaymentState
+    reason : String
+    at : DateTime
+  }
+
+  class RefundRequest {
+    id : UUID
+    reason : String
+    status : PENDING | APPROVED | REJECTED
+    decisionReason : String [0..1]
+    requestedAt : DateTime
+    decidedAt : DateTime [0..1]
+  }
+}
+
+package "Fees and Commissions" {
+  abstract class FeeRule {
+    category : ELECTRICITY | WATER | MOBILE | INTERNET
+    calculate(amount : Money) : Money
+  }
+  class FixedFeeRule {
+    fee : Money
+  }
+  class PercentageFeeRule {
+    rate : Decimal
+    minimumFee : Money
+  }
+  class TieredFeeRule {
+    threshold : Money
+    feeUpToThreshold : Money
+    feeAboveThreshold : Money
+  }
+  class Promotion {
+    startDate : Date
+    endDate : Date
+  }
+  class BusinessSettings {
+    minPayment : Money
+    maxPayment : Money
+    dailyLimitBasic : Money
+    dailyLimitVerified : Money
+    minTopUp : Money
+    maxTopUp : Money
+    velocityMaxAttempts : int
+    velocityWindowSeconds : int
+    velocityBlockMinutes : int
+    commissionRate : Decimal
+    billerTimeoutSeconds : int
+    requeryDelaysMinutes : int[3]
+    notificationMaxRetries : int
+    notificationRetryDelaysSeconds : int[3]
+    callbackTimeoutMinutes : int
+  }
+}
+
+package "Notifications" {
+  class Notification {
+    event : PAYMENT_COMPLETED | PAYMENT_FAILED | TOP_UP | REFUND
+    channel : SMS | PUSH | EMAIL
+    status : PENDING | DELIVERED | UNDELIVERED
+    attempts : int
+    nextRetryAt : DateTime [0..1]
+  }
+  class MessageTemplate {
+    event : String
+    channel : SMS | PUSH | EMAIL
+    text : String
+  }
+}
+
+package "Reconciliation" {
+  class SettlementFile {
+    businessDate : Date
+    receivedAt : DateTime
+    matchedCount : int
+  }
+  class SettlementLine {
+    reference : String
+    amount : Money
+    date : Date
+  }
+  class ReconciliationDifference {
+    type : FAILED_BUT_RECEIVED | COMPLETED_MISSING | AMOUNT_MISMATCH | UNKNOWN_REFERENCE
+  }
+}
+
+package "Audit (FR-25)" {
+  class AuditRecord <<immutable>> {
+    actor : String
+    action : String
+    entityType : String
+    entityId : String
+    oldValue : String [0..1]
+    newValue : String [0..1]
+    reason : String
+    at : DateTime
+  }
+}
+
+package "Biller Integration" {
+  note as NBI
+    No domain data of its own: one adapter
+    per biller hides its protocol, timeout,
+    retry and callback handling (Phase 2).
+  end note
+}
+
+package "Fraud Checks" {
+  note as NFC
+    Rules (single and daily limits, velocity,
+    blocked account) run as a chain over a
+    Payment, reading UserAccount and
+    BusinessSettings (Phase 2).
+  end note
+}
+
+' Accounts and Wallet
+UserAccount "1" -- "0..1" Wallet : owns >
+Wallet "1" *-- "0..*" LedgerEntry
+UserAccount "1" -- "0..*" VerificationRequest : submits >
+TopUp "0..*" --> "1" Wallet : credits >
+TopUp "0..*" --> "0..1" UserAccount : by agent >
+
+' Biller Catalog
+Biller "1" *-- "1..*" BillerService
+BillerService "1" *-- "1..*" InputField
+Biller "1" -- "1" Wallet : payable >
+
+' Payment Processing
+Payment "0..*" --> "1" UserAccount : for customer >
+Payment "0..*" --> "0..1" UserAccount : paid by agent >
+Payment "0..*" --> "1" BillerService : pays >
+Payment "0..*" --> "1" Wallet : paid from >
+Payment "1" *-- "1..*" PaymentStateChange
+Payment "1" -- "0..1" RefundRequest
+Payment ..> PaymentState
+
+' Fees and Commissions
+FeeRule <|-- FixedFeeRule
+FeeRule <|-- PercentageFeeRule
+FeeRule <|-- TieredFeeRule
+Promotion "0..*" --> "1" Biller : zero fee for >
+
+' Notifications
+Notification "0..*" --> "1" UserAccount : sent to >
+Notification ..> MessageTemplate : uses
+
+' Reconciliation
+SettlementFile "0..*" --> "1" Biller
+SettlementFile "1" *-- "0..*" SettlementLine
+SettlementFile "1" *-- "0..*" ReconciliationDifference
+ReconciliationDifference "0..*" --> "0..1" Payment
+ReconciliationDifference "0..*" --> "0..1" SettlementLine
+
+' Money is used by all amount attributes
+LedgerEntry ..> Money
+' Layout only: stack the small packages under the large ones so the
+' diagram stays within PlantUML's default 4096 px width.
+Payment -[hidden]down- SettlementFile
+FeeRule -[hidden]up- BusinessSettings
+InputField -[hidden]down- FeeRule
+NBI -[hidden]down- NFC
+AuditRecord -[hidden]down- NBI
+@enduml

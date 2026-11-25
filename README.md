@@ -26,7 +26,8 @@ Stop with `Ctrl+C`, then `docker compose down` (add `-v` to also delete the data
 | `api/` | The PayLink NestJS application |
 | `docker-compose.yml` | Starts the API and PostgreSQL (mock billers and RabbitMQ come in Phase 2) |
 | `.github/workflows/ci.yml` | CI: build, lint, tests with coverage, and a docker compose smoke test on every push |
-| `docs/requirements.md` | Requirements pack: user stories, decisions |
+| `docs/requirements.md` | Requirements pack: problem summary, stakeholders, user stories, NFRs, decisions (also as `.docx` and `.pdf`) |
+| `docs/design/` | PlantUML diagrams: use case, domain class, sequences (pay a bill, refund), payment state, ER |
 | `docs/prompt-log.md` | AI prompt log |
 
 ## Develop without Docker
