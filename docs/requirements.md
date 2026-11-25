@@ -20,7 +20,7 @@ PayLink is an Egyptian bill-payment company. Its mobile app and agents' shops ar
 
 | Name | Role |
 |---|---|
-| Mahmoud Ehab | Project manager (requirements and product lead) |
+| Mahmoud Ehab | Requirements and product lead |
 | Yomna Abbas | Quality and DevOps lead |
 | Mohammed Ahmed | Architecture lead |
 
