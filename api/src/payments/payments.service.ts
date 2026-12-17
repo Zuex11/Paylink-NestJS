@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { DataSource, EntityManager, MoreThan } from 'typeorm';
 import { CatalogService } from '../catalog/catalog.service';
 import { cairoDate } from '../fees/domain/cairo-date';
+import { paymentChecks } from '../fraud/fraud-checks';
 import { FeesService } from '../fees/fees.service';
 import { BusinessSettingsEntity } from '../settings/entities/business-settings.entity';
 import { displayAmount } from '../shared/money/display';
@@ -91,6 +92,23 @@ export class PaymentsService {
         return previous;
       }
 
+      // VEL-01: fraud checks (Chain of Responsibility) before anything is
+      // created. A support or temporary block refuses the request here (no
+      // payment); the velocity limit comes back as a rejection (VEL-04).
+      const settings = await em.findOneByOrFail(BusinessSettingsEntity, {
+        id: 1,
+      });
+      const velocity = await paymentChecks().check({
+        em,
+        customer: {
+          id: customer.id,
+          status: customer.status,
+          paymentsBlockedUntil: customer.payments_blocked_until,
+        },
+        at,
+        settings,
+      });
+
       // US-16, US-17, US-18: the biller takes new payments and the input
       // values match the service's fields.
       const { service } = await this.catalog.serviceForPayment(
@@ -135,10 +153,14 @@ export class PaymentsService {
       await em.save(payment);
       await this.record(em, payment.id, null, stateOf('Initiated'), 'created');
 
-      const settings = await em.findOneByOrFail(BusinessSettingsEntity, {
-        id: 1,
-      });
+      if (velocity) {
+        await em.query(
+          `UPDATE user_accounts SET payments_blocked_until = $2 WHERE id = $1`,
+          [customer.id, velocity.blockUntil],
+        );
+      }
       let rejection =
+        (velocity && { code: velocity.code, message: velocity.message }) ??
         this.singlePaymentCheck(req.amount, settings) ??
         (await this.dailyLimitCheck(em, customer, req.amount, at, settings));
       if (!rejection) {
@@ -210,8 +232,10 @@ export class PaymentsService {
       id: string;
       role: string;
       verification_level: string | null;
+      status: string;
+      payments_blocked_until: Date | null;
     }[] = await em.query(
-      `SELECT id, role, verification_level FROM user_accounts
+      `SELECT id, role, verification_level, status, payments_blocked_until FROM user_accounts
           WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`,
       [ids],
     );

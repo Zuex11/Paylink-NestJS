@@ -2,7 +2,11 @@ import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { JwtModule } from '@nestjs/jwt';
 import { AuthGuard } from '../shared/auth/auth.guard';
-import { AuthController, VerificationController } from './accounts.controller';
+import {
+  AuthController,
+  SupportAccountsController,
+  VerificationController,
+} from './accounts.controller';
 import { AccountsService } from './accounts.service';
 import { MockSmsProvider } from './sms.provider';
 
@@ -19,7 +23,11 @@ import { MockSmsProvider } from './sms.provider';
       signOptions: { expiresIn: '15m' },
     }),
   ],
-  controllers: [AuthController, VerificationController],
+  controllers: [
+    AuthController,
+    VerificationController,
+    SupportAccountsController,
+  ],
   providers: [
     AccountsService,
     MockSmsProvider,

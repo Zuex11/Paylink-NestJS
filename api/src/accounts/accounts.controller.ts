@@ -12,6 +12,7 @@ import { Public, Roles, User } from '../shared/auth/auth.decorators';
 import type { CurrentUser } from '../shared/auth/auth.decorators';
 import { AccountsService } from './accounts.service';
 import {
+  OptionalReasonDto,
   RegisterDto,
   RejectDto,
   SignInDto,
@@ -83,5 +84,34 @@ export class VerificationController {
     @Body() dto: RejectDto,
   ) {
     return this.accounts.decideVerification(user.id, id, false, dto.reason);
+  }
+}
+
+/** US-42: support blocks and unblocks accounts. */
+@ApiTags('support: accounts')
+@ApiBearerAuth()
+@Roles('SUPPORT')
+@Controller('support/accounts')
+export class SupportAccountsController {
+  constructor(private readonly accounts: AccountsService) {}
+
+  @Post(':id/block')
+  @HttpCode(200)
+  block(
+    @User() user: CurrentUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: OptionalReasonDto,
+  ) {
+    return this.accounts.setBlocked(user.id, id, true, dto.reason);
+  }
+
+  @Post(':id/unblock')
+  @HttpCode(200)
+  unblock(
+    @User() user: CurrentUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: OptionalReasonDto,
+  ) {
+    return this.accounts.setBlocked(user.id, id, false, dto.reason);
   }
 }

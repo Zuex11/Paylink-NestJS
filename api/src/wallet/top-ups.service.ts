@@ -1,6 +1,7 @@
 import { Injectable, Optional } from '@nestjs/common';
 import { DataSource, EntityManager, MoreThan } from 'typeorm';
 import { UserAccountEntity } from '../accounts/entities/user-account.entity';
+import { topUpChecks } from '../fraud/fraud-checks';
 import { BusinessSettingsEntity } from '../settings/entities/business-settings.entity';
 import { DomainEvents } from '../shared/events/domain-events';
 import { displayAmount } from '../shared/money/display';
@@ -41,6 +42,7 @@ export class TopUpsService {
       input.at,
       async (em, key, at) => {
         const customer = await this.usable(em, input.customerId);
+        await this.blocks(em, customer, at);
         const wallet = await em.findOneByOrFail(WalletEntity, {
           userAccountId: customer.id,
           kind: 'CUSTOMER',
@@ -101,6 +103,8 @@ export class TopUpsService {
       if (customer.status === 'PENDING_VERIFICATION') {
         throw new Error('ACCOUNT_NOT_VERIFIED');
       }
+      // VEL-02, VEL-05: a blocked customer cannot receive a cash top-up.
+      await this.blocks(em, customer, at);
       const float = await em.findOneByOrFail(WalletEntity, {
         userAccountId: agent.id,
         kind: 'AGENT_FLOAT',
@@ -188,9 +192,32 @@ export class TopUpsService {
       );
     }
     if (user.status === 'BLOCKED') {
-      throw new Error('ACCOUNT_BLOCKED: This account is blocked.');
+      throw new Error(
+        'ACCOUNT_BLOCKED: Your account is blocked. Please contact support.',
+      );
     }
     return user;
+  }
+
+  /**
+   * C3, VEL-02, VEL-05: the fraud chain for top-ups (support block, then
+   * the temporary block). Top-ups are not velocity attempts (VEL-03).
+   */
+  private async blocks(
+    em: EntityManager,
+    user: UserAccountEntity,
+    at: Date,
+  ): Promise<void> {
+    await topUpChecks().check({
+      em,
+      customer: {
+        id: user.id,
+        status: user.status,
+        paymentsBlockedUntil: user.paymentsBlockedUntil,
+      },
+      at,
+      settings: await em.findOneByOrFail(BusinessSettingsEntity, { id: 1 }),
+    });
   }
 
   private async previous(

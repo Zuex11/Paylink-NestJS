@@ -231,4 +231,38 @@ export class AccountsService {
     }
     return { id: decided.id, status: decided.status };
   }
+
+  /**
+   * US-42, VEL-02: support blocks or unblocks an account, with a reason
+   * and an audit record (who, when, why). A blocked account can still sign
+   * in and view (C4); its payments already sent finish normally.
+   */
+  async setBlocked(
+    supportId: string,
+    userId: string,
+    blocked: boolean,
+    reason: string | undefined,
+  ) {
+    if (!reason?.trim()) {
+      throw new Error('REASON_REQUIRED: Please enter a reason.');
+    }
+    return this.dataSource.transaction(async (em) => {
+      const user = await em.findOneBy(UserAccountEntity, { id: userId });
+      if (!user) {
+        throw new Error('USER_NOT_FOUND');
+      }
+      const status = blocked ? 'BLOCKED' : 'ACTIVE';
+      await em.update(UserAccountEntity, userId, { status });
+      await em.insert(AuditRecordEntity, {
+        actor: supportId,
+        action: blocked ? 'ACCOUNT_BLOCKED' : 'ACCOUNT_UNBLOCKED',
+        entityType: 'user_account',
+        entityId: userId,
+        oldValue: user.status,
+        newValue: status,
+        reason: reason.trim(),
+      });
+      return { id: userId, status };
+    });
+  }
 }

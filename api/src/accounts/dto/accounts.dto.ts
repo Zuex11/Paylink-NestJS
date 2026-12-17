@@ -63,4 +63,12 @@ export class RejectDto {
   reason!: string;
 }
 
+/** The reason is checked by the service, so a missing one gets REASON_REQUIRED. */
+export class OptionalReasonDto {
+  @ApiPropertyOptional({ example: 'Reported stolen phone' })
+  @IsOptional()
+  @IsString()
+  reason?: string;
+}
+
 export { PHONE };
