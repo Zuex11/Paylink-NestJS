@@ -134,6 +134,11 @@ export class WalletService {
       await this.lock(em, [cmd.floatWalletId, cmd.customerWalletId]);
       const float = await this.load(em, cmd.floatWalletId);
       const customer = await this.load(em, cmd.customerWalletId);
+      // WAL-04, US-07: the cash goes to a customer. This also refuses the
+      // float itself, which is an AGENT_FLOAT.
+      if (customer.kind !== 'CUSTOMER') {
+        throw new Error('NOT_A_CUSTOMER_WALLET');
+      }
       const debit = float.debitForCashTopUp(cmd.amount, cmd.ref);
       const credit = customer.topUp(cmd.amount, cmd.ref, 'agent cash top-up');
       await this.save(em, cmd.floatWalletId, debit, cmd.actor);
@@ -180,11 +185,23 @@ export class WalletService {
     });
   }
 
-  private inTransaction<T>(
+  /**
+   * Runs the work in the caller's transaction, or in a new one. A manager
+   * that is not inside an active transaction is refused: through it, the
+   * FOR UPDATE lock would end with its own statement, and two holds could
+   * both pass (WAL-03).
+   */
+  private async inTransaction<T>(
     manager: EntityManager | undefined,
     work: (em: EntityManager) => Promise<T>,
   ): Promise<T> {
-    return manager ? work(manager) : this.dataSource.transaction(work);
+    if (!manager) {
+      return this.dataSource.transaction(work);
+    }
+    if (!manager.queryRunner?.isTransactionActive) {
+      throw new Error('TRANSACTION_REQUIRED');
+    }
+    return work(manager);
   }
 
   /** SELECT ... FOR UPDATE, always in id order (no deadlocks). */

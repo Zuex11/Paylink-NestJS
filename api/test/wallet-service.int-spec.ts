@@ -532,4 +532,54 @@ describe('joining a transaction that Payments starts (LIM-08)', () => {
     ).rejects.toThrow('later step failed');
     expect((await balances(id)).available).toBe('1000.00');
   });
+
+  it('WAL-03 guard: a manager outside a transaction -> TRANSACTION_REQUIRED, nothing saved', async () => {
+    const id = await sara('400.00');
+    // ds.manager is not inside a transaction, so a FOR UPDATE lock taken
+    // through it would end with its own statement and two holds could
+    // both pass (checked: available ended at -305.00).
+    await expect(
+      wallets.hold(
+        { walletId: id, total: m('352.50'), ref: 'PL-G', actor: 'sara' },
+        ds.manager,
+      ),
+    ).rejects.toThrow('TRANSACTION_REQUIRED');
+    expect(await balances(id)).toEqual({
+      available: '400.00',
+      held: '0.00',
+      owed: '0.00',
+    });
+  });
+});
+
+describe('WAL-04 / US-07: a cash top-up credits a customer wallet only', () => {
+  it('cash top-up into the FEE_INCOME wallet -> NOT_A_CUSTOMER_WALLET, nothing changes', async () => {
+    const float = await agentFloat('1000.00');
+    const feeIncome = await wallets.openWallet('FEE_INCOME');
+    await expect(
+      wallets.cashTopUp({
+        floatWalletId: float,
+        customerWalletId: feeIncome,
+        amount: m('100.00'),
+        ref: 'TU-FEE',
+        actor: 'agent-1',
+      }),
+    ).rejects.toThrow('NOT_A_CUSTOMER_WALLET');
+    expect((await balances(float)).available).toBe('1000.00');
+    expect((await balances(feeIncome)).available).toBe('0.00');
+  });
+
+  it('cash top-up into the float itself -> NOT_A_CUSTOMER_WALLET, no entries', async () => {
+    const float = await agentFloat('1000.00');
+    await expect(
+      wallets.cashTopUp({
+        floatWalletId: float,
+        customerWalletId: float,
+        amount: m('100.00'),
+        ref: 'TU-SELF',
+        actor: 'agent-1',
+      }),
+    ).rejects.toThrow('NOT_A_CUSTOMER_WALLET');
+    expect(await wallets.entries(float)).toHaveLength(1); // only the seed
+  });
 });
