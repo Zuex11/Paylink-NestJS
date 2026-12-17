@@ -392,3 +392,32 @@ describe('US-41: support searches a payment', () => {
     ).toBe('FORBIDDEN');
   });
 });
+
+describe('REC-05: the reconciliation report is for support only', () => {
+  it("#13 / #14: support can run and open ElectroCo's report for a day; a customer gets FORBIDDEN", async () => {
+    const billerId = body(
+      await api().get(`/services/${svc.electro}`).set(auth(sara)).expect(200),
+    ).billerId as string;
+    const day = '2026-12-12';
+    await api()
+      .post(`/support/reconciliation/${billerId}/${day}`)
+      .set(auth(support))
+      .send({})
+      .expect(200);
+    const report = body(
+      await api()
+        .get(`/support/reconciliation/${billerId}/${day}`)
+        .set(auth(support))
+        .expect(200),
+    );
+    expect(report).toMatchObject({ billerId, businessDate: day });
+    expect(
+      body(
+        await api()
+          .get(`/support/reconciliation/${billerId}/${day}`)
+          .set(auth(sara))
+          .expect(403),
+      ).code,
+    ).toBe('FORBIDDEN');
+  });
+});
