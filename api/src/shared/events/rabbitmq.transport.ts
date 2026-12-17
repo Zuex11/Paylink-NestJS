@@ -22,11 +22,35 @@ export class RabbitMqTransport implements EventTransport {
     url: string,
     exchange: string,
   ): Promise<RabbitMqTransport> {
-    const connection = await connect(url);
+    const connection = await RabbitMqTransport.connectWithRetry(url);
     const channel = await connection.createChannel();
     await channel.assertExchange(exchange, 'topic', { durable: true });
     await channel.prefetch(10);
     return new RabbitMqTransport(connection, channel, exchange);
+  }
+
+  /**
+   * The broker can report healthy a moment before it accepts connections,
+   * so a refused connection at startup is retried instead of crashing the
+   * API. Gives up after RABBITMQ_CONNECT_ATTEMPTS tries (default 15, 2 s
+   * apart) and throws the last error.
+   */
+  private static async connectWithRetry(url: string): Promise<ChannelModel> {
+    const attempts = Number(process.env.RABBITMQ_CONNECT_ATTEMPTS ?? 15);
+    const logger = new Logger('RabbitMQ');
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await connect(url);
+      } catch (error) {
+        if (attempt >= attempts) {
+          throw error;
+        }
+        logger.warn(
+          `connect failed (${String(error)}), retry ${attempt}/${attempts - 1} in 2 s`,
+        );
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+      }
+    }
   }
 
   publish(event: DomainEvent): Promise<void> {
