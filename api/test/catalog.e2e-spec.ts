@@ -60,7 +60,7 @@ const electricity = (
     },
   ],
 });
-const addBiller = (payload: unknown) =>
+const addBiller = (payload: object) =>
   api().post('/admin/billers').set(auth(admin)).send(payload);
 
 beforeAll(async () => {
@@ -79,7 +79,7 @@ describe('US-14: add a biller and its services', () => {
     expect(body(res)).toMatchObject({ name: 'ElectroCo', status: 'ACTIVE' });
     const audits: { action: string }[] = await t.ds.query(
       `SELECT action FROM audit_records WHERE entity_id = $1`,
-      [body(res).id],
+      [String(body(res).id)],
     );
     expect(audits.map((a) => a.action)).toEqual(['BILLER_CREATED']);
   });

@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { DataSource, EntityManager, MoreThan } from 'typeorm';
-import { BillerServiceEntity } from '../catalog/entities/biller-service.entity';
+import { CatalogService } from '../catalog/catalog.service';
 import { cairoDate } from '../fees/domain/cairo-date';
 import { FeesService } from '../fees/fees.service';
 import { BusinessSettingsEntity } from '../settings/entities/business-settings.entity';
@@ -63,6 +63,7 @@ export class PaymentsService {
     private readonly dataSource: DataSource,
     private readonly wallets: WalletService,
     private readonly fees: FeesService,
+    private readonly catalog: CatalogService,
   ) {}
 
   async create(req: CreatePaymentRequest): Promise<PaymentEntity> {
@@ -90,17 +91,13 @@ export class PaymentsService {
         return previous;
       }
 
-      const service = await em.findOne(BillerServiceEntity, {
-        where: { id: req.billerServiceId },
-        relations: { biller: true },
-      });
-      if (
-        !service ||
-        service.status !== 'ACTIVE' ||
-        service.biller?.status !== 'ACTIVE'
-      ) {
-        throw new Error('BILLER_NOT_AVAILABLE');
-      }
+      // US-16, US-17, US-18: the biller takes new payments and the input
+      // values match the service's fields.
+      const { service } = await this.catalog.serviceForPayment(
+        em,
+        req.billerServiceId,
+        req.inputValues,
+      );
 
       const isAgent = sender.id !== customer.id;
       const wallet = await em.findOneBy(WalletEntity, {
