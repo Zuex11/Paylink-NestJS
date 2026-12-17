@@ -146,3 +146,29 @@ test('settlement file: one CSV per biller per day with what it received (REC-01)
 test('health answers 200', async () => {
   assert.equal((await fetch(`${base}/health`)).status, 200);
 });
+
+test('ElectroCo: inquiry for a meter ending in 0000 -> 404 BILL_NOT_FOUND (US-21)', async () => {
+  const r = await json('/electroco/bills/12345670000');
+  assert.equal(r.status, 404);
+  assert.equal(r.body.errorCode, 'E404');
+});
+
+test('ElectroCo: inquiry for a meter ending in 9999 answers only after the timeout (US-21)', async () => {
+  const started = Date.now();
+  await json('/electroco/bills/12345679999');
+  assert.ok(Date.now() - started >= 200);
+});
+
+test('ElectroCo: a meter ending in 7777 is refused after the timeout (PAY-05 #28, a late refusal)', async () => {
+  const started = Date.now();
+  const r = await json('/electroco/payments', { reference: 'PL-E5', meterNumber: '12345677777', amount: '350.00' });
+  assert.ok(Date.now() - started >= 200);
+  assert.equal(r.body.errorCode, 'E101');
+  assert.equal((await json('/electroco/payments/PL-E5')).body.status, 'REFUSED');
+});
+
+test('AquaCo: inquiry for an account ending in 0000 -> ERROR AQ-01', async () => {
+  const inq = await xml('/aquaco/inquiry', '<InquiryRequest><Account>20000000</Account></InquiryRequest>');
+  assert.equal(tag(inq.text, 'Result'), 'ERROR');
+  assert.equal(tag(inq.text, 'ErrorCode'), 'AQ-01');
+});
