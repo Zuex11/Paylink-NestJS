@@ -24,10 +24,15 @@ export class TestApp {
     this.ds = await this.db.start();
     process.env.DATABASE_URL = `${process.env.TEST_PG_SERVER_URL}/${this.name}`;
     process.env.RATE_LIMIT = '100000';
+    // Re-queries are run by the tests themselves (scheduler.runDue).
+    process.env.REQUERY_POLL_MS = '0';
+    // TopUpNet's own callbacks have nowhere to go: tests send them.
+    process.env.PUBLIC_URL = 'http://localhost:1';
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
-    this.app = moduleRef.createNestApplication();
+    // rawBody: the TopUpNet signature is an HMAC of the exact bytes (CB-08).
+    this.app = moduleRef.createNestApplication({ rawBody: true });
     configureApp(this.app);
     await this.app.init();
     return this;
