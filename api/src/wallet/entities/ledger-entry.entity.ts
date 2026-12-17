@@ -67,6 +67,11 @@ export class LedgerEntryEntity {
   @Column({ type: 'varchar' })
   actor!: string;
 
-  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
+  /** The real time of the insert (clock_timestamp), so history keeps its order. */
+  @CreateDateColumn({
+    name: 'created_at',
+    type: 'timestamptz',
+    default: () => 'clock_timestamp()',
+  })
   createdAt!: Date;
 }

@@ -183,6 +183,26 @@ export class PaymentsService {
     });
   }
 
+  /**
+   * A payment made with this key by this sender in the last 24 hours, if
+   * any (IDEM-07). Read without a lock: create() checks again under the
+   * lock. Lets a repeat skip the biller re-inquiry.
+   */
+  findRepeat(
+    senderId: string,
+    key: string,
+    at = new Date(),
+  ): Promise<PaymentEntity | null> {
+    return this.dataSource.manager.findOne(PaymentEntity, {
+      where: {
+        senderId,
+        idempotencyKey: key.trim(),
+        createdAt: MoreThan(new Date(at.getTime() - KEY_WINDOW_MS)),
+      },
+      order: { createdAt: 'DESC' },
+    });
+  }
+
   /** Locks the sender and the customer (always in id order). */
   private async lockUsers(em: EntityManager, req: CreatePaymentRequest) {
     const ids = [...new Set([req.senderId, req.customerId])].sort();
