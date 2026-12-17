@@ -1,6 +1,5 @@
 # PayLink local stack.  Start everything with:  docker compose up --build
-# Phase 1: the API (empty app with /health) + PostgreSQL.
-# Phase 2 will add the mock billers (ElectroCo, AquaCo, TopUpNet) and RabbitMQ here.
+# The API, PostgreSQL, RabbitMQ and the mock billers (ElectroCo, AquaCo, TopUpNet).
 
 services:
   db:
@@ -19,15 +18,47 @@ services:
       timeout: 3s
       retries: 10
 
+  rabbitmq:
+    # Notifications and Reconciliation receive their events through it.
+    image: rabbitmq:3-management-alpine
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      # "ping" passes before port 5672 is open; this one checks the listener.
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  mock-billers:
+    build: ./mock-billers
+    environment:
+      PORT: 4000
+      # Shared secret for TopUpNet callback signatures (CB-08); set a real
+      # one in .env for anything but local development.
+      TOPUPNET_SECRET: ${TOPUPNET_SECRET:-local-dev-only-topupnet-secret}
+      CALLBACK_DELAY_MS: ${CALLBACK_DELAY_MS:-2000}
+    ports:
+      - "4000:4000"
+
   api:
     build: ./api
     environment:
       PORT: 3000
       DATABASE_URL: postgres://${POSTGRES_USER:-paylink}:${POSTGRES_PASSWORD:-paylink_dev_password}@db:5432/${POSTGRES_DB:-paylink}
+      MOCK_BILLERS_URL: http://mock-billers:4000
+      TOPUPNET_SECRET: ${TOPUPNET_SECRET:-local-dev-only-topupnet-secret}
+      PUBLIC_URL: http://api:3000
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
     ports:
       - "3000:3000"
     depends_on:
       db:
+        condition: service_healthy
+      mock-billers:
+        condition: service_started
+      rabbitmq:
         condition: service_healthy
 
 volumes:

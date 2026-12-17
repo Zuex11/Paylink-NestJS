@@ -54,4 +54,25 @@ export class NotificationEntity {
 
   @Column({ name: 'next_retry_at', type: 'timestamptz', nullable: true })
   nextRetryAt!: Date | null;
+
+  /** The text sent (NOT-02). */
+  @Column({ type: 'text', nullable: true })
+  message!: string | null;
+
+  /** The payment reference or top-up id it is about, for support (US-41). */
+  @Column({ type: 'varchar', nullable: true })
+  reference!: string | null;
+
+  /** NOT-04: the retry times in configuration when it was created. */
+  @Column({
+    name: 'retry_delays_seconds',
+    type: 'int',
+    array: true,
+    nullable: true,
+  })
+  retryDelaysSeconds!: number[] | null;
+
+  /** NOT-04: retries are counted from the first failed attempt. */
+  @Column({ name: 'first_failed_at', type: 'timestamptz', nullable: true })
+  firstFailedAt!: Date | null;
 }

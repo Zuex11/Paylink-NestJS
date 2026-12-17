@@ -1,6 +1,9 @@
 import { Controller, Get, ServiceUnavailableException } from '@nestjs/common';
+import { Public } from '../shared/auth/auth.decorators';
 import { HealthService, HealthStatus } from './health.service';
 
+/** Public: Docker and CI call it without signing in. */
+@Public()
 @Controller('health')
 export class HealthController {
   constructor(private readonly healthService: HealthService) {}

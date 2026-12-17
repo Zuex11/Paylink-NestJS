@@ -1,0 +1,15 @@
+{
+  "name": "paylink-mock-billers",
+  "version": "1.0.0",
+  "description": "Mock billers for PayLink: ElectroCo (JSON), AquaCo (XML), TopUpNet (async callbacks). Fake data only.",
+  "private": true,
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test \"test/**/*.test.js\""
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

@@ -12,6 +12,7 @@ entity user_accounts {
   * role : VARCHAR [CUSTOMER, AGENT, SUPPORT, ADMIN]
   * status : VARCHAR [PENDING_VERIFICATION, ACTIVE, BLOCKED]
   verification_level : VARCHAR [BASIC, VERIFIED]
+  otp_hash : VARCHAR
   * failed_sign_in_count : INT
   sign_in_locked_until : TIMESTAMPTZ
   payments_blocked_until : TIMESTAMPTZ
@@ -113,9 +114,12 @@ entity payments {
   commission : NUMERIC(14,2)
   * currency : CHAR(3) = 'EGP'
   * state : VARCHAR [Initiated, FundsHeld, SentToBiller, Completed, Rejected, Failed, Unknown, Refunded]
+  reason_code : VARCHAR
   reason : TEXT
   * requery_count : INT
   next_requery_at : TIMESTAMPTZ
+  requery_delays_minutes : INT[]
+  unknown_at : TIMESTAMPTZ
   * created_at : TIMESTAMPTZ
 }
 
@@ -190,6 +194,10 @@ entity notifications {
   * status : VARCHAR [PENDING, DELIVERED, UNDELIVERED]
   * attempts : INT
   next_retry_at : TIMESTAMPTZ
+  message : TEXT
+  reference : VARCHAR
+  retry_delays_seconds : INT[]
+  first_failed_at : TIMESTAMPTZ
 }
 
 entity message_templates {
@@ -250,11 +258,13 @@ end note
 
 note as NU
   Composite unique keys:
-  payments (sender_id, idempotency_key)
-  top_ups (sender_id, idempotency_key)
   input_fields (biller_service_id, name)
   message_templates (event, channel)
   settlement_files (biller_id, business_date)
+  Indexes (not unique, IDEM-07: a key is
+  forgotten after 24 hours):
+  payments (sender_id, idempotency_key)
+  top_ups (sender_id, idempotency_key)
   * = NOT NULL; unmarked columns are nullable.
 end note
 

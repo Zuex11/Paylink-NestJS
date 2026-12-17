@@ -3,10 +3,10 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  Index,
   JoinColumn,
   ManyToOne,
   PrimaryGeneratedColumn,
-  Unique,
 } from 'typeorm';
 import { UserAccountEntity } from '../../accounts/entities/user-account.entity';
 import { BillerServiceEntity } from '../../catalog/entities/biller-service.entity';
@@ -26,13 +26,14 @@ export const PAYMENT_STATES = [
 ] as const;
 
 /**
- * payments: one bill payment. The idempotency key is unique per sender
- * (IDEM-06): the customer, or the agent when an agent pays for them. The
- * unique constraint is also what makes IDEM-04 safe: two requests with the
- * same key at the same moment cannot both insert a payment.
+ * payments: one bill payment. The idempotency key belongs to the sender
+ * (IDEM-06): the customer, or the agent when an agent pays for them. It is
+ * NOT unique: a key is forgotten after 24 hours (IDEM-07) and may then
+ * start a new payment. Repeats within 24 hours are found through this
+ * index by PaymentsService, under a lock on the sender (IDEM-02 to 04).
  */
 @Entity('payments')
-@Unique('UQ_payments_sender_key', ['senderId', 'idempotencyKey'])
+@Index('IDX_payments_sender_key', ['senderId', 'idempotencyKey'])
 @Check(oneOf('state', PAYMENT_STATES))
 export class PaymentEntity {
   @PrimaryGeneratedColumn('uuid')
@@ -105,14 +106,37 @@ export class PaymentEntity {
   @Column({ type: 'varchar' })
   state!: (typeof PAYMENT_STATES)[number];
 
+  /** Why it was Rejected or Failed, e.g. DAILY_LIMIT_EXCEEDED. */
+  @Column({ name: 'reason_code', type: 'varchar', nullable: true })
+  reasonCode!: string | null;
+
+  /** The message for the customer, e.g. "You can pay 200.00 EGP more today". */
   @Column({ type: 'text', nullable: true })
   reason!: string | null;
 
   @Column({ name: 'requery_count', type: 'int', default: 0 })
   requeryCount!: number;
 
+  /**
+   * When the scheduler should next look at this payment: the end of the
+   * TopUpNet callback wait while SentToBiller (CB-06), or the next
+   * re-query while Unknown (PAY-05). Null when nothing is due.
+   */
   @Column({ name: 'next_requery_at', type: 'timestamptz', nullable: true })
   nextRequeryAt!: Date | null;
+
+  /** PAY-07: the re-query times in configuration when it was sent, e.g. {1,5,15}. */
+  @Column({
+    name: 'requery_delays_minutes',
+    type: 'int',
+    array: true,
+    nullable: true,
+  })
+  requeryDelaysMinutes!: number[] | null;
+
+  /** When it became Unknown; re-queries are counted from here. */
+  @Column({ name: 'unknown_at', type: 'timestamptz', nullable: true })
+  unknownAt!: Date | null;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date;

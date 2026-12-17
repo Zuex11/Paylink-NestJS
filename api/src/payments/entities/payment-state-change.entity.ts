@@ -31,6 +31,11 @@ export class PaymentStateChangeEntity {
   @Column({ type: 'text' })
   reason!: string;
 
-  @CreateDateColumn({ type: 'timestamptz' })
+  /**
+   * clock_timestamp(), not now(): now() is the start of the transaction, so
+   * Failed and Refunded (saved in one transaction) would get the same time
+   * and the history (US-41) could show them in the wrong order.
+   */
+  @CreateDateColumn({ type: 'timestamptz', default: () => 'clock_timestamp()' })
   at!: Date;
 }

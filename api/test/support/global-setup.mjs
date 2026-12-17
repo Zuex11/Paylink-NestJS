@@ -2,11 +2,13 @@
 // integration tests. This file is plain ESM because embedded-postgres is
 // ESM-only; Jest loads globalSetup files with Node directly.
 import EmbeddedPostgres from 'embedded-postgres';
+import { createServer } from '../../../mock-billers/src/app.js';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const PORT = 54331;
+const MOCK_BILLERS_PORT = 54400;
 
 export default async function globalSetup() {
   const server = new EmbeddedPostgres({
@@ -21,4 +23,18 @@ export default async function globalSetup() {
   await server.start();
   globalThis.__PAYLINK_PG__ = server;
   process.env.TEST_PG_SERVER_URL = `postgres://paylink:paylink@localhost:${PORT}`;
+
+  // The real mock billers, with instant AquaCo delays and a slow answer
+  // (meters ending 9999 / 7777) of 1.5 s, so a test can set the biller
+  // timeout to 1 s instead of waiting 10 s.
+  process.env.TOPUPNET_SECRET = 'test-only-topupnet-secret';
+  const billers = createServer({
+    delayScale: 0,
+    callbackDelayMs: 50,
+    timeoutMs: 1500,
+    topUpNetSecret: process.env.TOPUPNET_SECRET,
+  });
+  await new Promise((resolve) => billers.listen(MOCK_BILLERS_PORT, resolve));
+  globalThis.__PAYLINK_BILLERS__ = billers;
+  process.env.MOCK_BILLERS_URL = `http://localhost:${MOCK_BILLERS_PORT}`;
 }

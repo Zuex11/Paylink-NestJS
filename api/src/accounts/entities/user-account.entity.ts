@@ -37,6 +37,10 @@ export class UserAccountEntity {
   @Column({ name: 'verification_level', type: 'varchar', nullable: true })
   verificationLevel!: (typeof VERIFICATION_LEVELS)[number] | null;
 
+  /** The phone OTP (US-02), stored as a hash; cleared once verified. */
+  @Column({ name: 'otp_hash', type: 'varchar', nullable: true })
+  otpHash!: string | null;
+
   @Column({ name: 'failed_sign_in_count', type: 'int', default: 0 })
   failedSignInCount!: number;
 
