@@ -117,8 +117,26 @@ export class PaymentEntity {
   @Column({ name: 'requery_count', type: 'int', default: 0 })
   requeryCount!: number;
 
+  /**
+   * When the scheduler should next look at this payment: the end of the
+   * TopUpNet callback wait while SentToBiller (CB-06), or the next
+   * re-query while Unknown (PAY-05). Null when nothing is due.
+   */
   @Column({ name: 'next_requery_at', type: 'timestamptz', nullable: true })
   nextRequeryAt!: Date | null;
+
+  /** PAY-07: the re-query times in configuration when it was sent, e.g. {1,5,15}. */
+  @Column({
+    name: 'requery_delays_minutes',
+    type: 'int',
+    array: true,
+    nullable: true,
+  })
+  requeryDelaysMinutes!: number[] | null;
+
+  /** When it became Unknown; re-queries are counted from here. */
+  @Column({ name: 'unknown_at', type: 'timestamptz', nullable: true })
+  unknownAt!: Date | null;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date;

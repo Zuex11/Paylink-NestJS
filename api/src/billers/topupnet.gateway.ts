@@ -1,6 +1,11 @@
 import { Money } from '../shared/money/money';
 import { BillerGateway, PayAnswer, StatusAnswer } from './biller-gateway';
 
+/** TopUpNet's error codes and what the customer is told (PAY-04). */
+export const TOPUPNET_CODES: Record<string, string> = {
+  T05: 'This mobile number cannot be topped up.',
+};
+
 /**
  * Adapter for TopUpNet: asynchronous. It accepts the top-up at once (202)
  * and sends the result later to our callback URL (US-32, CB rules). There

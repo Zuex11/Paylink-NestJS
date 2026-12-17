@@ -118,6 +118,8 @@ entity payments {
   reason : TEXT
   * requery_count : INT
   next_requery_at : TIMESTAMPTZ
+  requery_delays_minutes : INT[]
+  unknown_at : TIMESTAMPTZ
   * created_at : TIMESTAMPTZ
 }
 

@@ -176,20 +176,25 @@ export class PaymentProcessor {
     });
   }
 
-  /** PAY-05: no answer in time -> Unknown, money held, first re-query scheduled. */
-  toUnknown(paymentId: string): Promise<PaymentEntity> {
+  /**
+   * PAY-05, CB-06: no answer in time -> Unknown, money held. Re-queries
+   * follow the schedule stored when it was sent (PAY-07), counted from `at`.
+   */
+  toUnknown(paymentId: string, at = new Date()): Promise<PaymentEntity> {
     return this.change(
       paymentId,
       (s) => s.timeOut(),
       'no answer within the timeout',
       async (em, payment) => {
-        const settings = await em.findOneByOrFail(BusinessSettingsEntity, {
-          id: 1,
-        });
+        const delays =
+          payment.requeryDelaysMinutes ??
+          (await em.findOneByOrFail(BusinessSettingsEntity, { id: 1 }))
+            .requeryDelaysMinutes;
+        payment.requeryDelaysMinutes = delays;
         payment.reason = PROCESSING;
-        payment.nextRequeryAt = new Date(
-          Date.now() + settings.requeryDelaysMinutes[0] * 60_000,
-        );
+        payment.unknownAt = at;
+        payment.requeryCount = 0;
+        payment.nextRequeryAt = new Date(at.getTime() + delays[0] * 60_000);
       },
     );
   }
@@ -210,6 +215,15 @@ export class PaymentProcessor {
       const settings = await em.findOneByOrFail(BusinessSettingsEntity, {
         id: 1,
       });
+      // PAY-07: the payment keeps the re-query times and the callback wait
+      // that are in configuration now, whatever changes later.
+      payment.requeryDelaysMinutes = settings.requeryDelaysMinutes;
+      if (service.biller!.integrationType === 'ASYNC_CALLBACK') {
+        payment.nextRequeryAt = new Date(
+          Date.now() + settings.callbackTimeoutMinutes * 60_000,
+        );
+      }
+      await em.save(payment);
       return {
         payment,
         integrationType: service.biller!.integrationType,
