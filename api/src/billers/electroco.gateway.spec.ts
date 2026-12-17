@@ -18,9 +18,10 @@ type Call = { url: string; method: string; headers: Headers; body: string };
 
 function answer(status: number, body: unknown, type = 'application/json') {
   const calls: Call[] = [];
+  recorded = calls;
   jest.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
     calls.push({
-      url: String(input),
+      url: input as string, // the adapter always passes a string URL
       method: init?.method ?? 'GET',
       headers: new Headers(init?.headers),
       body: typeof init?.body === 'string' ? init.body : '',
@@ -32,6 +33,14 @@ function answer(status: number, body: unknown, type = 'application/json') {
   });
   return calls;
 }
+
+/** The requests the current fetch mock saw; then the mock is removed. */
+function firstCalls(): Call[] {
+  const seen = recorded;
+  jest.restoreAllMocks();
+  return seen;
+}
+let recorded: Call[] = [];
 
 const gateway = () => new ElectroCoGateway(BASE, SECRET, () => NOW);
 
@@ -98,16 +107,16 @@ describe('ECV2-01/03 what the adapter sends', () => {
   });
 
   it('#5 inquiry, re-query and settlement are signed GETs with an empty body', async () => {
-    const calls = answer(200, { meter_id: '12345678901', due_piasters: '35000' });
+    const calls: Call[] = [];
+    answer(200, { meter_id: '12345678901', due_piasters: '35000' });
     await gateway().inquire('12345678901');
-    jest.restoreAllMocks();
-    calls.push(...answer(200, { client_ref: 'PL-1', state: 'ACCEPTED' }));
+    calls.push(...firstCalls());
+    answer(200, { client_ref: 'PL-1', state: 'ACCEPTED' });
     await gateway().status('PL-1');
-    jest.restoreAllMocks();
-    calls.push(
-      ...answer(200, 'client_ref,amount_piasters,date\n', 'text/csv'),
-    );
+    calls.push(...firstCalls());
+    answer(200, 'client_ref,amount_piasters,date\n', 'text/csv');
     await gateway().settlement('2026-12-18');
+    calls.push(...firstCalls());
 
     expect(calls.map((c) => c.url)).toEqual([
       `${BASE}/electroco/v2/bills/12345678901`,
@@ -127,9 +136,7 @@ describe('ECV2-01/03 what the adapter sends', () => {
 describe('ECV2-01/02/05 how the adapter reads the answers', () => {
   it('inquiry: due_piasters "35000" -> 350.00 EGP', async () => {
     answer(200, { meter_id: '12345678901', due_piasters: '35000' });
-    expect((await gateway().inquire('12345678901')).toString()).toBe(
-      '350.00',
-    );
+    expect((await gateway().inquire('12345678901')).toString()).toBe('350.00');
   });
 
   it('inquiry: 404 -> BILL_NOT_FOUND', async () => {
