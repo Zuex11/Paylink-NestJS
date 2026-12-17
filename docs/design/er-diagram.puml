@@ -46,13 +46,15 @@ entity ledger_entries {
   * currency : CHAR(3) = 'EGP'
   * type : VARCHAR [TOPUP, HOLD, RELEASE, CHARGE, FEE, COMMISSION, REFUND, REVERSAL]
   * reason : TEXT
+  * actor : VARCHAR
   * created_at : TIMESTAMPTZ
 }
 
 entity top_ups {
   * id : UUID <<PK>>
   --
-  * idempotency_key : VARCHAR <<UK>>
+  * idempotency_key : VARCHAR
+  * sender_id : UUID <<FK>>
   * wallet_id : UUID <<FK>>
   agent_id : UUID <<FK>>
   * method : VARCHAR [CARD, AGENT_CASH]
@@ -98,7 +100,8 @@ entity payments {
   * id : UUID <<PK>>
   --
   * reference : VARCHAR <<UK>>
-  * idempotency_key : VARCHAR <<UK>>
+  * idempotency_key : VARCHAR
+  * sender_id : UUID <<FK>>
   * customer_id : UUID <<FK>>
   agent_id : UUID <<FK>>
   * biller_service_id : UUID <<FK>>
@@ -182,7 +185,7 @@ entity notifications {
   * id : UUID <<PK>>
   --
   * user_account_id : UUID <<FK>>
-  * event : VARCHAR [PAYMENT_COMPLETED, PAYMENT_FAILED, TOP_UP, REFUND]
+  * event : VARCHAR [PAYMENT_COMPLETED, PAYMENT_FAILED, TOP_UP, REFUND, VERIFICATION_APPROVED]
   * channel : VARCHAR [SMS, PUSH, EMAIL]
   * status : VARCHAR [PENDING, DELIVERED, UNDELIVERED]
   * attempts : INT
@@ -219,10 +222,10 @@ entity settlement_lines {
 entity reconciliation_differences {
   * id : UUID <<PK>>
   --
-  * settlement_file_id : UUID <<FK>>
+  settlement_file_id : UUID <<FK>>
   payment_id : UUID <<FK>>
   settlement_line_id : UUID <<FK>>
-  * type : VARCHAR [FAILED_BUT_RECEIVED, COMPLETED_MISSING, AMOUNT_MISMATCH, UNKNOWN_REFERENCE]
+  * type : VARCHAR [FAILED_BUT_RECEIVED, COMPLETED_MISSING, AMOUNT_MISMATCH, UNKNOWN_REFERENCE, CONFLICTING_CALLBACK, DUPLICATE_LINE]
 }
 
 entity audit_records {
@@ -241,10 +244,14 @@ entity audit_records {
 note bottom of wallets
   No balance column: balances are the sum of
   ledger_entries per wallet and bucket.
+  ledger_entries is append-only: a trigger
+  refuses UPDATE and DELETE (WAL-02).
 end note
 
 note as NU
   Composite unique keys:
+  payments (sender_id, idempotency_key)
+  top_ups (sender_id, idempotency_key)
   input_fields (biller_service_id, name)
   message_templates (event, channel)
   settlement_files (biller_id, business_date)
@@ -257,6 +264,7 @@ billers ||--o| wallets : payable
 wallets ||--o{ ledger_entries
 user_accounts ||--o{ verification_requests : submits
 wallets ||--o{ top_ups : credited by
+user_accounts ||--o{ top_ups : sender
 user_accounts |o--o{ top_ups : agent
 
 ' Biller catalog
@@ -265,6 +273,7 @@ biller_services ||--|{ input_fields
 billers ||--o{ promotions : zero fee
 
 ' Payments
+user_accounts ||--o{ payments : sender
 user_accounts ||--o{ payments : customer
 user_accounts |o--o{ payments : agent
 biller_services ||--o{ payments
@@ -278,7 +287,7 @@ user_accounts ||--o{ notifications
 ' Reconciliation
 billers ||--o{ settlement_files
 settlement_files ||--o{ settlement_lines
-settlement_files ||--o{ reconciliation_differences
+settlement_files |o--o{ reconciliation_differences
 payments |o--o{ reconciliation_differences
 settlement_lines |o--o{ reconciliation_differences
 @enduml

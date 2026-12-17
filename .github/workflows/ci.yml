@@ -33,6 +33,9 @@ jobs:
       - name: Unit tests with coverage
         run: npm run test:cov
 
+      - name: Database integration tests (real Postgres, embedded)
+        run: npm run test:int
+
       - name: API (e2e) tests
         run: npm run test:e2e
 

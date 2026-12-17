@@ -5,5 +5,8 @@
   "testRegex": ".e2e-spec.ts$",
   "transform": {
     "^.+\\.(t|j)s$": "ts-jest"
-  }
+  },
+  "globalSetup": "<rootDir>/support/global-setup.mjs",
+  "globalTeardown": "<rootDir>/support/global-teardown.mjs",
+  "testTimeout": 180000
 }
