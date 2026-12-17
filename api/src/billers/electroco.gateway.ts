@@ -5,6 +5,8 @@ import {
   PayAnswer,
   refusal,
   StatusAnswer,
+  parseSettlementCsv,
+  SettlementLine,
 } from './biller-gateway';
 
 /** ElectroCo's error codes and what the customer is told (PAY-04). */
@@ -64,5 +66,12 @@ export class ElectroCoGateway implements BillerGateway {
       status: 'PAID' | 'REFUSED' | 'NOT_FOUND';
     };
     return body.status;
+  }
+
+  async settlement(date: string): Promise<SettlementLine[]> {
+    const res = await fetch(
+      `${this.baseUrl}/electroco/settlement?date=${encodeURIComponent(date)}`,
+    );
+    return parseSettlementCsv(await res.text());
   }
 }

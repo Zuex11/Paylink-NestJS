@@ -89,11 +89,15 @@ export class PaymentProcessor {
   }
 
   /** PAY-03: the hold becomes a charge; fee income, biller payable and commission. */
-  async complete(paymentId: string): Promise<PaymentEntity> {
+  /** `why` is recorded in the history, e.g. which settlement file resolved it. */
+  async complete(
+    paymentId: string,
+    why = 'biller confirmed',
+  ): Promise<PaymentEntity> {
     const completed = await this.change(
       paymentId,
       (s) => s.complete(),
-      'biller confirmed',
+      why,
       async (em, payment) => {
         const ref = payment.reference;
         await this.wallets.charge(
@@ -160,11 +164,12 @@ export class PaymentProcessor {
     paymentId: string,
     code: string,
     reason: string,
+    why = `${code}: ${reason}`,
   ): Promise<PaymentEntity> {
     const refunded = await this.dataSource.transaction(async (em) => {
       const payment = await this.lockPayment(em, paymentId);
       const failed = stateOf(payment.state).fail();
-      await this.move(em, payment, failed, `${code}: ${reason}`);
+      await this.move(em, payment, failed, why);
       await this.wallets.release(
         {
           walletId: payment.walletId,

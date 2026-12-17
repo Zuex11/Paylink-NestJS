@@ -1,5 +1,10 @@
 import { Money } from '../shared/money/money';
-import { BillerGateway, PayAnswer, StatusAnswer } from './biller-gateway';
+import {
+  BillerGateway,
+  PayAnswer,
+  SettlementLine,
+  StatusAnswer,
+} from './biller-gateway';
 
 /**
  * Decorator pattern: wraps ANY gateway and adds the biller timeout (PAY-05,
@@ -39,6 +44,11 @@ export class TimeoutGateway implements BillerGateway {
   async status(reference: string): Promise<StatusAnswer> {
     const result = await race(this.inner.status(reference), this.timeoutMs);
     return result.timedOut ? 'NO_ANSWER' : result.value;
+  }
+
+  /** A daily batch file, not a live call: no timeout. */
+  settlement(date: string): Promise<SettlementLine[]> {
+    return this.inner.settlement(date);
   }
 }
 

@@ -1,5 +1,11 @@
 import { Money } from '../shared/money/money';
-import { BillerGateway, PayAnswer, StatusAnswer } from './biller-gateway';
+import {
+  BillerGateway,
+  parseSettlementCsv,
+  SettlementLine,
+  PayAnswer,
+  StatusAnswer,
+} from './biller-gateway';
 
 /** TopUpNet's error codes and what the customer is told (PAY-04). */
 export const TOPUPNET_CODES: Record<string, string> = {
@@ -57,5 +63,12 @@ export class TopUpNetGateway implements BillerGateway {
         : body.status === 'NOT_FOUND'
           ? 'NOT_FOUND'
           : 'PENDING';
+  }
+
+  async settlement(date: string): Promise<SettlementLine[]> {
+    const res = await fetch(
+      `${this.baseUrl}/topupnet/settlement?date=${encodeURIComponent(date)}`,
+    );
+    return parseSettlementCsv(await res.text());
   }
 }

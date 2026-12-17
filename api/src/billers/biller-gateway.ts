@@ -28,6 +28,26 @@ export interface BillerGateway {
     amount: Money;
   }): Promise<PayAnswer>;
   status(reference: string): Promise<StatusAnswer>;
+  /** The biller's settlement file for a Cairo day (REC-01): what it received. */
+  settlement(date: string): Promise<SettlementLine[]>;
+}
+
+export interface SettlementLine {
+  reference: string;
+  amount: Money;
+}
+
+/** Reads a settlement CSV: "reference,amount,date" with a header line. */
+export function parseSettlementCsv(csv: string): SettlementLine[] {
+  return csv
+    .split('\n')
+    .slice(1)
+    .map((row) => row.trim())
+    .filter((row) => row.length > 0)
+    .map((row) => {
+      const [reference, amount] = row.split(',');
+      return { reference, amount: Money.of(amount) };
+    });
 }
 
 /**

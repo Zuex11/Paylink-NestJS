@@ -213,15 +213,15 @@ describe('the SPEC main table: ElectroCo, 2026-12-12 (#1 to #8)', () => {
     expect(await state(p['304'].id)).toBe('Completed');
   });
 
-  it('#6: PL-2026-000305 (350.00 vs 350.01) -> AMOUNT_MISMATCH, still Completed', async () => {
+  it('#6: PL-2026-000305 (350.00 vs 350.01) -> AMOUNT_MISMATCH, still Completed', () => {
     expect(typeOf(report, 'PL-2026-000305')).toEqual(['AMOUNT_MISMATCH']);
   });
 
-  it('#7: PL-2026-999999 -> UNKNOWN_REFERENCE', async () => {
+  it('#7: PL-2026-999999 -> UNKNOWN_REFERENCE', () => {
     expect(typeOf(report, 'PL-2026-999999')).toEqual(['UNKNOWN_REFERENCE']);
   });
 
-  it('#8: the totals: matched 1, resolved 2, differences 4', async () => {
+  it('#8: the totals: matched 1, resolved 2, differences 4', () => {
     expect([
       report.matched,
       report.resolved.length,

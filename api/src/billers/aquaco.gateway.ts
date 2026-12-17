@@ -5,6 +5,8 @@ import {
   PayAnswer,
   refusal,
   StatusAnswer,
+  parseSettlementCsv,
+  SettlementLine,
 } from './biller-gateway';
 
 const KNOWN_CODES: Record<string, string> = {
@@ -56,6 +58,13 @@ export class AquaCoGateway implements BillerGateway {
       `<StatusRequest><Reference>${esc(reference)}</Reference></StatusRequest>`,
     );
     return (tag(xml, 'Status') as StatusAnswer | undefined) ?? 'NOT_FOUND';
+  }
+
+  async settlement(date: string): Promise<SettlementLine[]> {
+    const res = await fetch(
+      `${this.baseUrl}/aquaco/settlement?date=${encodeURIComponent(date)}`,
+    );
+    return parseSettlementCsv(await res.text());
   }
 
   private async post(path: string, xml: string): Promise<string> {
