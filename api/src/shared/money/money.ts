@@ -14,8 +14,18 @@ const MoneyDecimal = Decimal.clone({
 
 /** An amount: optional minus, digits, then optionally a dot and 1 or 2 digits. */
 const AMOUNT_PATTERN = /^-?\d+(\.\d{1,2})?$/;
-/** A rate such as "0.015" (1.5%) or "0.40" (40%): digits with any decimals. */
-const RATE_PATTERN = /^\d+(\.\d+)?$/;
+/**
+ * A rate such as "0.015" (1.5%) or "0.40" (40%). Same shape as the
+ * fee_rules.rate column, NUMERIC(7,4): up to 3 digits before the dot and
+ * up to 4 after. A longer rate would be rounded by Postgres when saved, and
+ * with at most 4 decimals every product is exact before the final rounding.
+ */
+const RATE_PATTERN = /^\d{1,3}(\.\d{1,4})?$/;
+/**
+ * Longest amount text accepted: "-999999999999.99" is 16 characters; a few
+ * more allow leading zeros. Anything longer is refused before parsing.
+ */
+const MAX_INPUT_LENGTH = 20;
 /** The largest value Postgres NUMERIC(14,2) can store. */
 const MAX_ABSOLUTE = new MoneyDecimal('999999999999.99');
 
@@ -33,6 +43,9 @@ export class Money {
 
   /** Parses "350", "2.5" or "352.50". Throws INVALID_AMOUNT otherwise. */
   static of(raw: string): Money {
+    if (typeof raw === 'string' && raw.length > MAX_INPUT_LENGTH) {
+      throw new Error('INVALID_AMOUNT: too long');
+    }
     if (typeof raw !== 'string' || !AMOUNT_PATTERN.test(raw)) {
       throw new Error(`INVALID_AMOUNT: "${String(raw)}"`);
     }
@@ -43,12 +56,16 @@ export class Money {
     return new Money(new MoneyDecimal(0));
   }
 
-  /** The single place every Money is checked: in range, 2 decimals, no -0. */
+  /**
+   * The single place every Money is checked: 2 decimals, in range, no -0.
+   * Rounds first, then checks the size, because the rounded value is the
+   * one that is stored.
+   */
   private static fromDecimal(value: Decimal): Money {
-    if (value.abs().greaterThan(MAX_ABSOLUTE)) {
-      throw new Error(`INVALID_AMOUNT: ${value.toString()} is too large`);
-    }
     const rounded = value.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+    if (rounded.abs().greaterThan(MAX_ABSOLUTE)) {
+      throw new Error('INVALID_AMOUNT: too large for NUMERIC(14,2)');
+    }
     // Turn -0.00 into 0.00 so it prints and compares as plain zero.
     return new Money(rounded.isZero() ? new MoneyDecimal(0) : rounded);
   }
@@ -68,7 +85,7 @@ export class Money {
    */
   multiply(rate: string): Money {
     if (typeof rate !== 'string' || !RATE_PATTERN.test(rate)) {
-      throw new Error(`INVALID_RATE: "${String(rate)}"`);
+      throw new Error('INVALID_RATE: use up to 3 digits and 4 decimals');
     }
     return Money.fromDecimal(this.value.times(new MoneyDecimal(rate)));
   }
