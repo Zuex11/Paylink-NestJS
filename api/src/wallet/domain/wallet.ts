@@ -61,6 +61,24 @@ export class Wallet {
     return new Wallet(kind, Object.freeze([...entries]));
   }
 
+  /**
+   * Rebuilds a wallet from the per-bucket sums the database computes
+   * (SUM of ledger_entries), so a busy wallet is not loaded entry by entry.
+   * Each bucket becomes one summary entry; the rules work the same.
+   */
+  static withBalances(
+    kind: WalletKind,
+    balances: { available: Money; held: Money; owed: Money },
+  ): Wallet {
+    const summary = (bucket: Bucket, amount: Money): LedgerEntry =>
+      entry(bucket, amount, 'TOPUP', 'BALANCE', 'sum of saved entries');
+    return Wallet.fromEntries(kind, [
+      summary('AVAILABLE', balances.available),
+      summary('HELD', balances.held),
+      summary('OWED', balances.owed),
+    ]);
+  }
+
   /** The wallet after the given entries: a new object, this one is unchanged. */
   apply(entries: readonly LedgerEntry[]): Wallet {
     return Wallet.fromEntries(this.kind, [...this.ledger, ...entries]);
