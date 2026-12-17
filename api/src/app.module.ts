@@ -7,6 +7,8 @@ import { CatalogModule } from './catalog/catalog.module';
 import { buildDataSourceOptions } from './database/data-source';
 import { FeesModule } from './fees/fees.module';
 import { HealthModule } from './health/health.module';
+import { NotificationsModule } from './notifications/notifications.module';
+import { EventsModule } from './shared/events/domain-events';
 import { PaymentsModule } from './payments/payments.module';
 import { WalletModule } from './wallet/wallet.module';
 
@@ -34,12 +36,14 @@ import { WalletModule } from './wallet/wallet.module';
         return buildDataSourceOptions(url);
       },
     }),
+    EventsModule,
     AccountsModule,
     HealthModule,
     WalletModule,
     FeesModule,
     CatalogModule,
     PaymentsModule,
+    NotificationsModule,
   ],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
 })

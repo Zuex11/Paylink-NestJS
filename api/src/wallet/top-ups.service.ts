@@ -1,7 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { DataSource, EntityManager, MoreThan } from 'typeorm';
 import { UserAccountEntity } from '../accounts/entities/user-account.entity';
 import { BusinessSettingsEntity } from '../settings/entities/business-settings.entity';
+import { DomainEvents } from '../shared/events/domain-events';
 import { displayAmount } from '../shared/money/display';
 import { Money } from '../shared/money/money';
 import { TopUpEntity } from './entities/top-up.entity';
@@ -24,6 +25,7 @@ export class TopUpsService {
   constructor(
     private readonly dataSource: DataSource,
     private readonly wallets: WalletService,
+    @Optional() private readonly events: DomainEvents = new DomainEvents(),
   ) {}
 
   card(input: {
@@ -51,7 +53,7 @@ export class TopUpsService {
         };
         const previous = await this.previous(em, customer.id, key, at, content);
         if (previous) {
-          return previous;
+          return { topUp: previous, fresh: false };
         }
         await this.checkLimits(em, input.amount);
         const declined = input.cardNumber === DECLINED_CARD;
@@ -75,7 +77,7 @@ export class TopUpsService {
             em,
           );
         }
-        return topUp;
+        return { topUp, fresh: topUp.status === 'COMPLETED' };
       },
     );
   }
@@ -115,7 +117,7 @@ export class TopUpsService {
       };
       const previous = await this.previous(em, agent.id, key, at, content);
       if (previous) {
-        return previous;
+        return { topUp: previous, fresh: false };
       }
       await this.checkLimits(em, input.amount);
       const topUp = await em.save(TopUpEntity, {
@@ -136,7 +138,7 @@ export class TopUpsService {
         },
         em,
       );
-      return topUp;
+      return { topUp, fresh: topUp.status === 'COMPLETED' };
     });
   }
 
@@ -145,7 +147,11 @@ export class TopUpsService {
     rawKey: string | undefined,
     senderId: string,
     at: Date | undefined,
-    work: (em: EntityManager, key: string, at: Date) => Promise<TopUpEntity>,
+    work: (
+      em: EntityManager,
+      key: string,
+      at: Date,
+    ) => Promise<{ topUp: TopUpEntity; fresh: boolean }>,
   ): Promise<TopUpEntity> {
     const key = rawKey?.trim();
     if (!key) {
@@ -153,12 +159,21 @@ export class TopUpsService {
         new Error('INVALID_INPUT: an Idempotency-Key header is required'),
       );
     }
-    return this.dataSource.transaction(async (em) => {
-      await em.query(`SELECT id FROM user_accounts WHERE id = $1 FOR UPDATE`, [
-        senderId,
-      ]);
-      return work(em, key, at ?? new Date());
-    });
+    return this.dataSource
+      .transaction(async (em) => {
+        await em.query(
+          `SELECT id FROM user_accounts WHERE id = $1 FOR UPDATE`,
+          [senderId],
+        );
+        return work(em, key, at ?? new Date());
+      })
+      .then(({ topUp, fresh }) => {
+        // A new completed top-up, after the commit (NOT-01, NOT-05).
+        if (fresh) {
+          this.events.publish({ type: 'TOP_UP', topUpId: topUp.id });
+        }
+        return topUp;
+      });
   }
 
   /** US-02, C4: pending and blocked accounts cannot top up. */

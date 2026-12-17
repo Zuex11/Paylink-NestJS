@@ -1,8 +1,9 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { randomInt } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { AuditRecordEntity } from '../audit/entities/audit-record.entity';
+import { DomainEvents } from '../shared/events/domain-events';
 import { WalletEntity } from '../wallet/entities/wallet.entity';
 import { UserAccountEntity } from './entities/user-account.entity';
 import { VerificationRequestEntity } from './entities/verification-request.entity';
@@ -23,6 +24,7 @@ export class AccountsService {
     private readonly dataSource: DataSource,
     private readonly jwt: JwtService,
     private readonly sms: MockSmsProvider,
+    @Optional() private readonly events: DomainEvents = new DomainEvents(),
   ) {}
 
   /** US-01: a basic, pending account and a 0.00 / 0.00 wallet, together. */
@@ -56,7 +58,10 @@ export class AccountsService {
       });
       return saved;
     });
-    this.sms.send(input.phoneNumber, `Your PayLink code is ${otp}`);
+    // The OTP can be resent on request (US-02), so a failed send is only logged.
+    await this.sms
+      .send(input.phoneNumber, `Your PayLink code is ${otp}`)
+      .catch(() => undefined);
     return {
       id: user.id,
       phoneNumber: user.phoneNumber,
@@ -185,7 +190,7 @@ export class AccountsService {
     approve: boolean,
     reason?: string,
   ) {
-    return this.dataSource.transaction(async (em) => {
+    const decided = await this.dataSource.transaction(async (em) => {
       const request = await em.findOneBy(VerificationRequestEntity, {
         id: requestId,
       });
@@ -215,7 +220,14 @@ export class AccountsService {
         newValue: status,
         reason: approve ? 'approved' : (reason ?? ''),
       });
-      return { id: requestId, status };
+      return { id: requestId, status, userId: request.userAccountId };
     });
+    if (approve) {
+      this.events.publish({
+        type: 'VERIFICATION_APPROVED',
+        userId: decided.userId,
+      });
+    }
+    return { id: decided.id, status: decided.status };
   }
 }

@@ -1,10 +1,11 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import { BillerGatewayFactory } from '../billers/biller-gateway.factory';
 import { PayAnswer } from '../billers/biller-gateway';
 import { BillerServiceEntity } from '../catalog/entities/biller-service.entity';
 import { FeesService } from '../fees/fees.service';
 import { BusinessSettingsEntity } from '../settings/entities/business-settings.entity';
+import { DomainEvents } from '../shared/events/domain-events';
 import { WalletEntity } from '../wallet/entities/wallet.entity';
 import { WalletService } from '../wallet/wallet.service';
 import { PaymentState, stateOf } from './domain/payment-state';
@@ -33,6 +34,8 @@ export class PaymentProcessor {
     private readonly wallets: WalletService,
     private readonly fees: FeesService,
     private readonly gateways: BillerGatewayFactory,
+    // Observer subject; optional so tests can build a processor by hand.
+    @Optional() private readonly events: DomainEvents = new DomainEvents(),
   ) {}
 
   async process(paymentId: string): Promise<PaymentEntity> {
@@ -86,8 +89,8 @@ export class PaymentProcessor {
   }
 
   /** PAY-03: the hold becomes a charge; fee income, biller payable and commission. */
-  complete(paymentId: string): Promise<PaymentEntity> {
-    return this.change(
+  async complete(paymentId: string): Promise<PaymentEntity> {
+    const completed = await this.change(
       paymentId,
       (s) => s.complete(),
       'biller confirmed',
@@ -147,6 +150,9 @@ export class PaymentProcessor {
         payment.reason = null;
       },
     );
+    // After the commit (NOT-03); a duplicate never gets here (NOT-05).
+    this.events.publish({ type: 'PAYMENT_COMPLETED', paymentId });
+    return completed;
   }
 
   /** PAY-04: Failed with the mapped reason, then at once Refunded. */
@@ -155,7 +161,7 @@ export class PaymentProcessor {
     code: string,
     reason: string,
   ): Promise<PaymentEntity> {
-    return this.dataSource.transaction(async (em) => {
+    const refunded = await this.dataSource.transaction(async (em) => {
       const payment = await this.lockPayment(em, paymentId);
       const failed = stateOf(payment.state).fail();
       await this.move(em, payment, failed, `${code}: ${reason}`);
@@ -174,6 +180,9 @@ export class PaymentProcessor {
       await this.move(em, payment, failed.refund(), 'held money returned');
       return payment;
     });
+    // One set of notifications for Failed -> Refunded, after the commit.
+    this.events.publish({ type: 'PAYMENT_FAILED', paymentId });
+    return refunded;
   }
 
   /**

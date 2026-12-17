@@ -8,6 +8,7 @@ import {
 } from '../src/notifications/providers';
 import { NotificationRetryScheduler } from '../src/notifications/notification-retry.scheduler';
 import { NotificationsService } from '../src/notifications/notifications.service';
+import { PaymentProcessor } from '../src/payments/payment-processor';
 import { TestApp } from './support/test-app';
 
 // Notifications through the whole app (US-43, US-44, hard case 5).
@@ -239,33 +240,40 @@ describe('NOT-01, NOT-02: which events notify whom, and what they say', () => {
     expect(await notifications(sara.id)).toEqual([]);
   });
 
-  it('#7 / #8: Unknown -> nothing; then Completed -> one set', async () => {
-    await t.ds.query(
-      `UPDATE business_settings SET biller_timeout_seconds = 1 WHERE id = 1`,
-    );
-    try {
-      const sara = await person('CUSTOMER', true);
-      const p = await payElectro(sara, '12345679999');
-      expect(p.state).toBe('Unknown');
-      expect(await notifications(sara.id)).toEqual([]);
-      for (
-        let i = 0;
-        i < 60 && (await notifications(sara.id)).length === 0;
-        i += 1
-      ) {
-        await new Promise((r) => setTimeout(r, 50));
-      }
-      await settled();
-      expect((await notifications(sara.id)).map((r) => r.event)).toEqual([
-        'PAYMENT_COMPLETED',
-        'PAYMENT_COMPLETED',
-        'PAYMENT_COMPLETED',
-      ]);
-    } finally {
-      await t.ds.query(
-        `UPDATE business_settings SET biller_timeout_seconds = 10 WHERE id = 1`,
-      );
-    }
+  it('#7 / #8: SentToBiller and Unknown -> nothing; then Completed -> one set', async () => {
+    const sara = await person('CUSTOMER', true);
+    const res = await api()
+      .post('/payments')
+      .set(auth(sara.token))
+      .set('Idempotency-Key', 'U1')
+      .send({
+        billerServiceId: svc.topup,
+        inputValues: { mobile: '01000000000' },
+        amount: '100.00',
+      })
+      .expect(201);
+    await t.app.get(PaymentProcessor).toUnknown(String(body(res).id));
+    await settled();
+    expect(await notifications(sara.id)).toEqual([]);
+    const raw = JSON.stringify({
+      reference: body(res).reference,
+      result: 'success',
+    });
+    const signature = createHmac('sha256', process.env.TOPUPNET_SECRET ?? '')
+      .update(raw)
+      .digest('hex');
+    await api()
+      .post('/callbacks/topupnet')
+      .set('content-type', 'application/json')
+      .set('x-topupnet-signature', signature)
+      .send(raw)
+      .expect(200);
+    await settled();
+    expect((await notifications(sara.id)).map((r) => r.event)).toEqual([
+      'PAYMENT_COMPLETED',
+      'PAYMENT_COMPLETED',
+      'PAYMENT_COMPLETED',
+    ]);
   });
 
   it("#20: support approves Sara's verification -> the exact verification text on 3 channels", async () => {

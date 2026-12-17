@@ -194,6 +194,10 @@ entity notifications {
   * status : VARCHAR [PENDING, DELIVERED, UNDELIVERED]
   * attempts : INT
   next_retry_at : TIMESTAMPTZ
+  message : TEXT
+  reference : VARCHAR
+  retry_delays_seconds : INT[]
+  first_failed_at : TIMESTAMPTZ
 }
 
 entity message_templates {
