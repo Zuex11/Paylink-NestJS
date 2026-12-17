@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { buildDataSourceOptions } from './database/data-source';
+import { FeesModule } from './fees/fees.module';
 import { HealthModule } from './health/health.module';
 import { WalletModule } from './wallet/wallet.module';
 
@@ -20,6 +21,7 @@ import { WalletModule } from './wallet/wallet.module';
     }),
     HealthModule,
     WalletModule,
+    FeesModule,
   ],
 })
 export class AppModule {}
