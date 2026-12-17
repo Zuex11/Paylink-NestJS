@@ -14,6 +14,8 @@
 //   ElectroCo meter ending in 9999           -> answers after the timeout
 //                                              (the payment IS applied)
 //   ElectroCo meter ending in 7777           -> refused after the timeout
+//   ElectroCo meter ending in 6666           -> paid, but a re-query of it
+//                                              answers after the timeout
 //   TopUpNet mobile ending in 22             -> the callback is sent twice
 import { createHmac, randomUUID } from 'node:crypto';
 import http from 'node:http';
@@ -38,8 +40,8 @@ export function cairoDate(at = new Date()) {
 export function createServer({ delayScale = 1, callbackDelayMs = 2000, topUpNetSecret, timeoutMs = 12000 }) {
   /** reference -> { amount, status: 'PAID' | 'REFUSED' | 'FAILED', date } per biller */
   const received = { electroco: new Map(), aquaco: new Map(), topupnet: new Map() };
-  const record = (biller, reference, amount, status) =>
-    received[biller].set(reference, { amount, status, date: cairoDate() });
+  const record = (biller, reference, amount, status, account = '') =>
+    received[biller].set(reference, { amount, status, date: cairoDate(), account });
 
   const routes = [
     ['GET', /^\/health$/, (req, res) => sendJson(res, 200, { status: 'ok' })],
@@ -69,14 +71,19 @@ export function createServer({ delayScale = 1, callbackDelayMs = 2000, topUpNetS
         await sleep(timeoutMs);
         return sendJson(res, 422, { status: 'REFUSED', errorCode: 'E101', message: 'Account closed' });
       }
-      record('electroco', reference, amount, 'PAID');
+      record('electroco', reference, amount, 'PAID', meterNumber);
       if (meterNumber.endsWith('9999')) {
         await sleep(timeoutMs);
       }
       return sendJson(res, 200, { status: 'PAID', receipt: `EC-${randomUUID().slice(0, 8)}` });
     }],
-    ['GET', /^\/electroco\/payments\/([^/]+)$/, (req, res, [reference]) =>
-      sendJson(res, 200, { reference, status: received.electroco.get(reference)?.status ?? 'NOT_FOUND' })],
+    ['GET', /^\/electroco\/payments\/([^/]+)$/, async (req, res, [reference]) => {
+      const payment = received.electroco.get(reference);
+      if (payment?.account.endsWith('6666')) {
+        await sleep(timeoutMs);
+      }
+      sendJson(res, 200, { reference, status: payment?.status ?? 'NOT_FOUND' });
+    }],
 
     // ---- AquaCo: XML over HTTP, 2 to 4 seconds ----
     ['POST', /^\/aquaco\/inquiry$/, async (req, res) => {
