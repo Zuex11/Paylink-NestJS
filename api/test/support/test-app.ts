@@ -26,6 +26,7 @@ export class TestApp {
     process.env.RATE_LIMIT = '100000';
     // Re-queries are run by the tests themselves (scheduler.runDue).
     process.env.REQUERY_POLL_MS = '0';
+    process.env.NOTIFY_POLL_MS = '0';
     // TopUpNet's own callbacks have nowhere to go: tests send them.
     process.env.PUBLIC_URL = 'http://localhost:1';
     const moduleRef = await Test.createTestingModule({
