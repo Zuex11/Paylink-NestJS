@@ -221,10 +221,16 @@ describe('CB-04, CB-05: unknown references and conflicts', () => {
     await callback({ reference, result: 'failed' }).expect(200);
     expect((await payment(sara, reference)).state).toBe('Completed');
     expect((await wallet(sara)).available).toBe('898.50');
-    const flags: unknown[] = await t.ds.query(
-      `SELECT 1 FROM reconciliation_differences WHERE payment_id = $1 AND type = 'CONFLICTING_CALLBACK'`,
-      [id],
-    );
+    // The conflict travels as an event to Reconciliation (event-driven),
+    // so its row appears just after the HTTP answer.
+    let flags: unknown[] = [];
+    for (let i = 0; i < 40 && flags.length === 0; i += 1) {
+      flags = await t.ds.query(
+        `SELECT 1 FROM reconciliation_differences WHERE payment_id = $1 AND type = 'CONFLICTING_CALLBACK'`,
+        [id],
+      );
+      if (flags.length === 0) await new Promise((r) => setTimeout(r, 50));
+    }
     expect(flags).toHaveLength(1);
   });
 

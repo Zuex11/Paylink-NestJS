@@ -9,6 +9,7 @@ import {
 import { NotificationRetryScheduler } from '../src/notifications/notification-retry.scheduler';
 import { NotificationsService } from '../src/notifications/notifications.service';
 import { PaymentProcessor } from '../src/payments/payment-processor';
+import { DomainEvents } from '../src/shared/events/domain-events';
 import { TestApp } from './support/test-app';
 
 // Notifications through the whole app (US-43, US-44, hard case 5).
@@ -497,6 +498,22 @@ describe('NOT-05: exactly once per event', () => {
         .send(raw)
         .expect(200);
     }
+    await settled();
+    expect(await notifications(sara.id)).toHaveLength(3);
+  });
+});
+
+describe('NOT-05 with a broker: a redelivered event creates nothing new', () => {
+  it('the same PAYMENT_COMPLETED event handled twice -> still one SMS, one push, one email', async () => {
+    const sara = await person('CUSTOMER', true);
+    const p = await payElectro(sara);
+    const bus = t.app.get(DomainEvents);
+    const [row]: { id: string }[] = await t.ds.query(
+      `SELECT id FROM payments WHERE reference = $1`,
+      [p.reference],
+    );
+    bus.publish({ type: 'PAYMENT_COMPLETED', paymentId: row.id });
+    await bus.idle();
     await settled();
     expect(await notifications(sara.id)).toHaveLength(3);
   });
