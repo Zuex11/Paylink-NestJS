@@ -37,20 +37,23 @@ describe('HTTP layer (e2e)', () => {
     const res = await request(app.getHttpServer())
       .get('/docs-json')
       .expect(200);
-    expect(res.body.openapi).toMatch(/^3\./);
+    expect((res.body as { openapi: string }).openapi).toMatch(/^3\./);
   });
 
   it('an unknown route answers { code, message } with 404', async () => {
     const res = await request(app.getHttpServer())
       .get('/no-such-route')
       .expect(404);
-    expect(res.body.code).toBe('NOT_FOUND');
+    expect((res.body as { code: string }).code).toBe('NOT_FOUND');
   });
 
   it('the 4th request in the window with a limit of 3 -> 429 TOO_MANY_REQUESTS', async () => {
     const server = app.getHttpServer();
-    // /docs-json and /no-such-route above used 2 of the 3 requests.
-    await request(server).get('/health').expect(200);
+    // Only controller routes count (the rate limit is a Nest guard), so
+    // /docs-json and the unknown route above did not use the limit.
+    for (let i = 0; i < 3; i += 1) {
+      await request(server).get('/health').expect(200);
+    }
     const res = await request(server).get('/health').expect(429);
     expect(res.body).toEqual({
       code: 'TOO_MANY_REQUESTS',
