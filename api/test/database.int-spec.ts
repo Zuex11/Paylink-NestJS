@@ -212,44 +212,44 @@ describe('WAL-02: ledger entries are never changed or deleted', () => {
   });
 });
 
-describe('IDEM-06: an idempotency key is unique per sender, not globally', () => {
+describe('IDEM-07: the database lets a key be used again after 24 hours', () => {
+  // The first version had a UNIQUE (sender_id, idempotency_key) constraint,
+  // so a key could never be used again. IDEM-07 says a key is forgotten
+  // after 24 hours (idempotency-spec #15). Repeats within 24 hours are now
+  // caught by PaymentsService under a lock on the sender (IDEM-02 to
+  // IDEM-04); the database only keeps an index to find them quickly.
   let service: string;
   let sara: string;
-  let omar: string;
   let saraWallet: string;
-  let omarWallet: string;
 
   beforeAll(async () => {
     service = await insertCatalog();
     sara = await insertUser('01000000011');
-    omar = await insertUser('01000000012');
     saraWallet = await insertWallet(sara);
-    omarWallet = await insertWallet(omar);
   });
 
-  it('Sara and Omar can both use key P1', async () => {
+  it('the same sender can store key P1 again (a new payment after 24 h)', async () => {
     await insertPayment(sara, sara, saraWallet, service, 'P1');
     await expect(
-      insertPayment(omar, omar, omarWallet, service, 'P1'),
+      insertPayment(sara, sara, saraWallet, service, 'P1'),
     ).resolves.toBeUndefined();
   });
 
-  it('IDEM-04: the same sender cannot store key P1 twice', async () => {
-    await expect(
-      insertPayment(sara, sara, saraWallet, service, 'P1'),
-    ).rejects.toThrow(/duplicate key/);
+  it('payments and top-ups have an index on (sender_id, idempotency_key)', async () => {
+    const rows: { tablename: string; indexdef: string }[] = await ds.query(
+      `SELECT tablename, indexdef FROM pg_indexes
+        WHERE tablename IN ('payments', 'top_ups') AND indexdef LIKE '%sender_id, idempotency_key%'`,
+    );
+    expect(rows.map((r) => r.tablename).sort()).toEqual([
+      'payments',
+      'top_ups',
+    ]);
+    expect(rows.every((r) => !r.indexdef.includes('UNIQUE'))).toBe(true);
   });
 
-  it('top-ups follow the same rule', async () => {
-    const topUp = (sender: string, wallet: string) =>
-      ds.query(
-        `INSERT INTO top_ups (id, idempotency_key, sender_id, wallet_id, method, amount, currency, status, created_at)
-         VALUES ($1, 'K1', $2, $3, 'CARD', 500.00, 'EGP', 'COMPLETED', now())`,
-        [uid(), sender, wallet],
-      );
-    await topUp(sara, saraWallet);
-    await expect(topUp(omar, omarWallet)).resolves.toBeDefined();
-    await expect(topUp(sara, saraWallet)).rejects.toThrow(/duplicate key/);
+  it('payments keep a reason code next to the reason message', async () => {
+    const names = (await columns('payments')).map((c) => c.column_name);
+    expect(names).toEqual(expect.arrayContaining(['reason', 'reason_code']));
   });
 });
 
