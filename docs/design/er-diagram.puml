@@ -113,6 +113,7 @@ entity payments {
   commission : NUMERIC(14,2)
   * currency : CHAR(3) = 'EGP'
   * state : VARCHAR [Initiated, FundsHeld, SentToBiller, Completed, Rejected, Failed, Unknown, Refunded]
+  reason_code : VARCHAR
   reason : TEXT
   * requery_count : INT
   next_requery_at : TIMESTAMPTZ
@@ -250,11 +251,13 @@ end note
 
 note as NU
   Composite unique keys:
-  payments (sender_id, idempotency_key)
-  top_ups (sender_id, idempotency_key)
   input_fields (biller_service_id, name)
   message_templates (event, channel)
   settlement_files (biller_id, business_date)
+  Indexes (not unique, IDEM-07: a key is
+  forgotten after 24 hours):
+  payments (sender_id, idempotency_key)
+  top_ups (sender_id, idempotency_key)
   * = NOT NULL; unmarked columns are nullable.
 end note
 

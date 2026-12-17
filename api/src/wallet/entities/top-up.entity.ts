@@ -3,10 +3,10 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  Index,
   JoinColumn,
   ManyToOne,
   PrimaryGeneratedColumn,
-  Unique,
 } from 'typeorm';
 import { UserAccountEntity } from '../../accounts/entities/user-account.entity';
 import { moneyColumn, oneOf } from '../../database/money.transformer';
@@ -17,11 +17,12 @@ export const TOP_UP_METHODS = ['CARD', 'AGENT_CASH'] as const;
 export const TOP_UP_STATUSES = ['COMPLETED', 'DECLINED', 'REJECTED'] as const;
 
 /**
- * top_ups: a card or agent cash top-up. The idempotency key is unique per
+ * top_ups: a card or agent cash top-up. The idempotency key belongs to the
  * sender (IDEM-06): the customer for a card top-up, the agent for cash.
+ * Not unique, for the same reason as payments (IDEM-07: 24 hours).
  */
 @Entity('top_ups')
-@Unique('UQ_top_ups_sender_key', ['senderId', 'idempotencyKey'])
+@Index('IDX_top_ups_sender_key', ['senderId', 'idempotencyKey'])
 @Check(oneOf('method', TOP_UP_METHODS))
 @Check(oneOf('status', TOP_UP_STATUSES))
 export class TopUpEntity {
