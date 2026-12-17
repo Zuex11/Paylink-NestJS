@@ -1,4 +1,5 @@
 import { DataSource } from 'typeorm';
+import { CatalogService } from '../src/catalog/catalog.service';
 import { FeesService } from '../src/fees/fees.service';
 import { PaymentsService } from '../src/payments/payments.service';
 import { PaymentEntity } from '../src/payments/entities/payment.entity';
@@ -23,15 +24,29 @@ let payments: PaymentsService;
 let electroCo: string; // ElectroCo electricity service (fee 2.50)
 let aquaCo: string; // AquaCo water service (fee 2.50)
 let disabled: string; // a service of a DISABLED biller
+let deleted: string; // a service of a DELETED biller
+let metered: string; // a service with a required 8-digit meter field
 let phone = 1000;
 
 beforeAll(async () => {
   ds = await db.start();
   wallets = new WalletService(ds);
-  payments = new PaymentsService(ds, wallets, new FeesService(ds));
+  payments = new PaymentsService(
+    ds,
+    wallets,
+    new FeesService(ds),
+    new CatalogService(ds),
+  );
   electroCo = await service('ElectroCo', 'ELECTRICITY', 'ACTIVE');
   aquaCo = await service('AquaCo', 'WATER', 'ACTIVE');
   disabled = await service('OldPower', 'ELECTRICITY', 'DISABLED');
+  deleted = await service('GoneCo', 'ELECTRICITY', 'DELETED');
+  metered = await service('MeterCo', 'ELECTRICITY', 'ACTIVE');
+  await ds.query(
+    `INSERT INTO input_fields (biller_service_id, name, type, required, validation_rule)
+     VALUES ($1, 'meter', 'text', true, '^\\d{8}$')`,
+    [metered],
+  );
   // Test-only trigger: for payments whose key starts with RACE-, recording
   // the move to FundsHeld takes 0.3 s. That is just after the limit check
   // and the hold, so the first request is still uncommitted while the
@@ -254,12 +269,39 @@ describe('PAY-01 / PAY-02: holding the money', () => {
     expect((await balances(sara.wallet)).available).toBe('1000.00');
   });
 
-  it('a biller that is not ACTIVE -> BILLER_NOT_AVAILABLE, no payment', async () => {
+  it('US-16: a disabled biller -> BILLER_UNAVAILABLE, no payment', async () => {
     const sara = await customer();
     await expect(
       pay(sara, '350.00', 'P1', { service: disabled }),
-    ).rejects.toThrow('BILLER_NOT_AVAILABLE');
+    ).rejects.toThrow('BILLER_UNAVAILABLE');
     expect(await countPayments(sara)).toBe(0);
+  });
+
+  it('US-17: a deleted biller -> BILLER_NOT_FOUND, no payment', async () => {
+    const sara = await customer();
+    await expect(
+      pay(sara, '350.00', 'P1', { service: deleted }),
+    ).rejects.toThrow('BILLER_NOT_FOUND');
+    expect(await countPayments(sara)).toBe(0);
+  });
+
+  it('US-18: a required field that breaks its rule -> INVALID_INPUT, no payment', async () => {
+    const sara = await customer();
+    await expect(
+      pay(sara, '350.00', 'P1', { service: metered, input: { meter: '123' } }),
+    ).rejects.toThrow('INVALID_INPUT');
+    await expect(
+      pay(sara, '350.00', 'P2', { service: metered, input: {} }),
+    ).rejects.toThrow('INVALID_INPUT');
+    expect(await countPayments(sara)).toBe(0);
+    expect(
+      (
+        await pay(sara, '350.00', 'P3', {
+          service: metered,
+          input: { meter: '12345678' },
+        })
+      ).state,
+    ).toBe('FundsHeld');
   });
 });
 
