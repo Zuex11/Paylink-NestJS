@@ -104,14 +104,12 @@ async function unknownPayment(
     [p.id],
   );
   if (biller !== 'not-found') {
-    await fetch(`${process.env.MOCK_BILLERS_URL}/electroco/payments`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        reference: p.reference,
-        meterNumber: biller === 'silent' ? '12345676666' : '12345678901',
-        amount: '350.00',
-      }),
+    // The biller receives the payment through Biller Integration's own
+    // interface, so this test does not depend on ElectroCo's wire format.
+    await new BillerGatewayFactory().create('REST_JSON', 5000).pay({
+      reference: p.reference,
+      account: biller === 'silent' ? '12345676666' : '12345678901',
+      amount: m('350.00'),
     });
   }
   await processor.toUnknown(p.id, at);
