@@ -172,3 +172,11 @@ test('AquaCo: inquiry for an account ending in 0000 -> ERROR AQ-01', async () =>
   assert.equal(tag(inq.text, 'Result'), 'ERROR');
   assert.equal(tag(inq.text, 'ErrorCode'), 'AQ-01');
 });
+
+test('ElectroCo: re-query of a payment for a meter ending in 6666 answers only after the timeout (PAY-05 #14)', async () => {
+  await json('/electroco/payments', { reference: 'PL-E6', meterNumber: '12345676666', amount: '350.00' });
+  const started = Date.now();
+  const r = await json('/electroco/payments/PL-E6');
+  assert.ok(Date.now() - started >= 200, 'answered too early');
+  assert.equal(r.body.status, 'PAID');
+});
