@@ -13,6 +13,7 @@
 //   ElectroCo meter ending in 8888           -> refused with unknown E999
 //   ElectroCo meter ending in 9999           -> answers after the timeout
 //                                              (the payment IS applied)
+//   ElectroCo meter ending in 7777           -> refused after the timeout
 //   TopUpNet mobile ending in 22             -> the callback is sent twice
 import { createHmac, randomUUID } from 'node:crypto';
 import http from 'node:http';
@@ -44,8 +45,15 @@ export function createServer({ delayScale = 1, callbackDelayMs = 2000, topUpNetS
     ['GET', /^\/health$/, (req, res) => sendJson(res, 200, { status: 'ok' })],
 
     // ---- ElectroCo: REST/JSON ----
-    ['GET', /^\/electroco\/bills\/(\d+)$/, (req, res, [meter]) =>
-      sendJson(res, 200, { meterNumber: meter, amountDue: ELECTROCO_BILL })],
+    ['GET', /^\/electroco\/bills\/(\d+)$/, async (req, res, [meter]) => {
+      if (meter.endsWith('0000')) {
+        return sendJson(res, 404, { errorCode: 'E404', message: 'No bill for this meter' });
+      }
+      if (meter.endsWith('9999')) {
+        await sleep(timeoutMs);
+      }
+      return sendJson(res, 200, { meterNumber: meter, amountDue: ELECTROCO_BILL });
+    }],
     ['POST', /^\/electroco\/payments$/, async (req, res) => {
       const { reference, meterNumber = '', amount } = await readJson(req);
       if (meterNumber.endsWith('0000')) {
@@ -55,6 +63,11 @@ export function createServer({ delayScale = 1, callbackDelayMs = 2000, topUpNetS
       if (meterNumber.endsWith('8888')) {
         record('electroco', reference, amount, 'REFUSED');
         return sendJson(res, 422, { status: 'REFUSED', errorCode: 'E999', message: 'Unexpected error' });
+      }
+      if (meterNumber.endsWith('7777')) {
+        record('electroco', reference, amount, 'REFUSED');
+        await sleep(timeoutMs);
+        return sendJson(res, 422, { status: 'REFUSED', errorCode: 'E101', message: 'Account closed' });
       }
       record('electroco', reference, amount, 'PAID');
       if (meterNumber.endsWith('9999')) {
@@ -67,9 +80,12 @@ export function createServer({ delayScale = 1, callbackDelayMs = 2000, topUpNetS
 
     // ---- AquaCo: XML over HTTP, 2 to 4 seconds ----
     ['POST', /^\/aquaco\/inquiry$/, async (req, res) => {
-      const account = tag(await readText(req), 'Account');
+      const account = tag(await readText(req), 'Account') ?? '';
       await sleep((2000 + Math.random() * 2000) * delayScale);
-      sendXml(res, 200, `<InquiryResponse><Account>${esc(account)}</Account><AmountDue>${AQUACO_BILL}</AmountDue></InquiryResponse>`);
+      if (account.endsWith('0000')) {
+        return sendXml(res, 200, '<InquiryResponse><Result>ERROR</Result><ErrorCode>AQ-01</ErrorCode><Message>Account not found</Message></InquiryResponse>');
+      }
+      sendXml(res, 200, `<InquiryResponse><Result>OK</Result><Account>${esc(account)}</Account><AmountDue>${AQUACO_BILL}</AmountDue></InquiryResponse>`);
     }],
     ['POST', /^\/aquaco\/pay$/, async (req, res) => {
       const body = await readText(req);
