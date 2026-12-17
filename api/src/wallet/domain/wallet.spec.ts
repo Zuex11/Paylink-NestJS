@@ -32,6 +32,20 @@ function balances(w: Wallet) {
 
 describe('Wallet', () => {
   describe('WAL-01: balances come only from the ledger entries', () => {
+    it('withBalances: a wallet rebuilt from the sums the database returns', () => {
+      const w = Wallet.withBalances('CUSTOMER', {
+        available: m('647.50'),
+        held: m('352.50'),
+        owed: m('0.00'),
+      });
+      expect(balances(w)).toEqual({
+        available: '647.50',
+        held: '352.50',
+        owed: '0.00',
+      });
+      expect(() => w.hold(m('647.51'), 'PL-1')).toThrow('INSUFFICIENT_FUNDS');
+    });
+
     it('#1: a new wallet with no entries has 0.00 available and 0.00 held', () => {
       const w = Wallet.open('CUSTOMER');
       expect(balances(w)).toEqual({
