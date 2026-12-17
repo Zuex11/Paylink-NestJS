@@ -12,6 +12,7 @@ entity user_accounts {
   * role : VARCHAR [CUSTOMER, AGENT, SUPPORT, ADMIN]
   * status : VARCHAR [PENDING_VERIFICATION, ACTIVE, BLOCKED]
   verification_level : VARCHAR [BASIC, VERIFIED]
+  otp_hash : VARCHAR
   * failed_sign_in_count : INT
   sign_in_locked_until : TIMESTAMPTZ
   payments_blocked_until : TIMESTAMPTZ

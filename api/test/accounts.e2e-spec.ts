@@ -238,14 +238,11 @@ describe('US-50: sign in (D11)', () => {
   it('a session older than 15 minutes -> 401 SESSION_EXPIRED', async () => {
     const sara = await activeCustomer();
     const now = Math.floor(Date.now() / 1000);
-    const old = t.app
-      .get(JwtService)
-      .sign({
-        sub: sara.id,
-        role: 'CUSTOMER',
-        iat: now - 16 * 60,
-        exp: now - 60,
-      });
+    const old = t.app.get(JwtService).sign({
+      sub: sara.id,
+      role: 'CUSTOMER',
+      iat: now - 16 * 60,
+    });
     expect(
       body(await api().get('/wallet').set(auth(old)).expect(401)).code,
     ).toBe('SESSION_EXPIRED');

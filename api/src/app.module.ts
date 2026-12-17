@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { AccountsModule } from './accounts/accounts.module';
 import { buildDataSourceOptions } from './database/data-source';
 import { FeesModule } from './fees/fees.module';
 import { HealthModule } from './health/health.module';
@@ -32,6 +33,7 @@ import { WalletModule } from './wallet/wallet.module';
         return buildDataSourceOptions(url);
       },
     }),
+    AccountsModule,
     HealthModule,
     WalletModule,
     FeesModule,

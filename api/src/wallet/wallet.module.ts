@@ -1,4 +1,6 @@
 import { Module } from '@nestjs/common';
+import { TopUpsService } from './top-ups.service';
+import { WalletController } from './wallet.controller';
 import { WalletService } from './wallet.service';
 
 /**
@@ -6,7 +8,8 @@ import { WalletService } from './wallet.service';
  * top-ups) use WalletService; nothing else writes ledger entries.
  */
 @Module({
-  providers: [WalletService],
+  controllers: [WalletController],
+  providers: [WalletService, TopUpsService],
   exports: [WalletService],
 })
 export class WalletModule {}
