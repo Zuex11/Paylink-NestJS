@@ -6,7 +6,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import http from 'node:http';
-import { createServer } from '../src/app.js';
+import { cairoDate, createServer } from '../src/app.js';
 
 const SECRET = 'test-secret';
 let server;
@@ -135,7 +135,7 @@ test('TopUpNet: a number ending in 0000 gets a "failed" callback', async () => {
 });
 
 test('settlement file: one CSV per biller per day with what it received (REC-01)', async () => {
-  const day = new Date().toISOString().slice(0, 10);
+  const day = cairoDate(); // REC-01: Cairo days, not UTC days
   const res = await fetch(`${base}/electroco/settlement?date=${day}`);
   const csv = await res.text();
   assert.equal(csv.split('\n')[0], 'reference,amount,date');
