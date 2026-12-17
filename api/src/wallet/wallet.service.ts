@@ -1,0 +1,244 @@
+import { Injectable } from '@nestjs/common';
+import { DataSource, EntityManager } from 'typeorm';
+import { AuditRecordEntity } from '../audit/entities/audit-record.entity';
+import { Money } from '../shared/money/money';
+import { LedgerEntry, Wallet, WalletKind } from './domain/wallet';
+import { LedgerEntryEntity } from './entities/ledger-entry.entity';
+import { WalletEntity } from './entities/wallet.entity';
+
+export interface Balances {
+  available: Money;
+  held: Money;
+  owed: Money;
+}
+
+interface Movement {
+  walletId: string;
+  ref: string;
+  /** Who caused it (WAL-02): a user id, or "system" for jobs. */
+  actor: string;
+}
+
+export interface TopUpCommand extends Movement {
+  amount: Money;
+  reason: string;
+}
+
+export interface HoldCommand extends Movement {
+  total: Money;
+}
+
+export interface CreditCommand extends Movement {
+  amount: Money;
+  type: 'FEE' | 'COMMISSION' | 'CHARGE';
+  reason: string;
+}
+
+export interface CashTopUpCommand {
+  floatWalletId: string;
+  customerWalletId: string;
+  amount: Money;
+  ref: string;
+  actor: string;
+}
+
+export interface CorrectionCommand {
+  walletId: string;
+  amount: Money;
+  ref: string;
+  reason: string;
+  actor: { id: string; role: 'CUSTOMER' | 'AGENT' | 'SUPPORT' | 'ADMIN' };
+}
+
+/**
+ * Saves wallet operations to Postgres, safe when requests arrive at the
+ * same moment (WAL-03, WAL-05, hard case 4).
+ *
+ * Every operation is one transaction that:
+ *   1. locks the wallet row (SELECT ... FOR UPDATE), so a second request
+ *      for the same wallet waits here until the first one commits;
+ *   2. reads the balances (SUM of the ledger) after getting the lock;
+ *   3. lets the Wallet domain class decide the entries or refuse;
+ *   4. saves the entries. If anything fails, everything rolls back (WAL-02).
+ *
+ * Each method takes an optional EntityManager: when Payments passes its
+ * own transaction, the wallet work joins it, so the limit check and the
+ * hold share one lock and one commit (LIM-08).
+ */
+@Injectable()
+export class WalletService {
+  constructor(private readonly dataSource: DataSource) {}
+
+  async openWallet(
+    kind: WalletKind,
+    owner: { userAccountId?: string; billerId?: string } = {},
+    manager?: EntityManager,
+  ): Promise<string> {
+    const em = manager ?? this.dataSource.manager;
+    const saved = await em.save(WalletEntity, {
+      kind,
+      userAccountId: owner.userAccountId ?? null,
+      billerId: owner.billerId ?? null,
+    });
+    return saved.id;
+  }
+
+  /** WAL-01: the balances are always computed from the ledger. */
+  async balance(walletId: string, manager?: EntityManager): Promise<Balances> {
+    return this.sums(manager ?? this.dataSource.manager, walletId);
+  }
+
+  async entries(walletId: string): Promise<LedgerEntryEntity[]> {
+    return this.dataSource.manager.find(LedgerEntryEntity, {
+      where: { walletId },
+      order: { createdAt: 'ASC' },
+    });
+  }
+
+  topUp(cmd: TopUpCommand, manager?: EntityManager): Promise<void> {
+    return this.change(cmd, manager, (w) =>
+      w.topUp(cmd.amount, cmd.ref, cmd.reason),
+    );
+  }
+
+  /** PAY-02: refuses with INSUFFICIENT_FUNDS, and then saves nothing. */
+  hold(cmd: HoldCommand, manager?: EntityManager): Promise<void> {
+    return this.change(cmd, manager, (w) => w.hold(cmd.total, cmd.ref));
+  }
+
+  /** PAY-03: the biller confirmed. */
+  charge(cmd: HoldCommand, manager?: EntityManager): Promise<void> {
+    return this.change(cmd, manager, (w) => w.charge(cmd.total, cmd.ref));
+  }
+
+  /** PAY-04: the biller refused; the hold goes back to available. */
+  release(cmd: HoldCommand, manager?: EntityManager): Promise<void> {
+    return this.change(cmd, manager, (w) => w.release(cmd.total, cmd.ref));
+  }
+
+  /** PAY-03: fee income, agent commission, money owed to a biller. */
+  credit(cmd: CreditCommand, manager?: EntityManager): Promise<void> {
+    return this.change(cmd, manager, (w) =>
+      w.credit(cmd.amount, cmd.type, cmd.ref, cmd.reason),
+    );
+  }
+
+  /**
+   * WAL-04: debits the agent float and credits the customer in one
+   * transaction, with one shared reference. Both wallets are locked in
+   * the same order (by id) every time, so two cash top-ups can never wait
+   * for each other in a circle (a deadlock).
+   */
+  cashTopUp(cmd: CashTopUpCommand, manager?: EntityManager): Promise<void> {
+    return this.inTransaction(manager, async (em) => {
+      await this.lock(em, [cmd.floatWalletId, cmd.customerWalletId]);
+      const float = await this.load(em, cmd.floatWalletId);
+      const customer = await this.load(em, cmd.customerWalletId);
+      const debit = float.debitForCashTopUp(cmd.amount, cmd.ref);
+      const credit = customer.topUp(cmd.amount, cmd.ref, 'agent cash top-up');
+      await this.save(em, cmd.floatWalletId, debit, cmd.actor);
+      await this.save(em, cmd.customerWalletId, credit, cmd.actor);
+    });
+  }
+
+  /**
+   * WAL-02, WAL-07: only support may correct a wallet, with a reason; the
+   * entries and the audit record (who, when, why) are saved together.
+   */
+  correct(cmd: CorrectionCommand, manager?: EntityManager): Promise<void> {
+    if (cmd.actor.role !== 'SUPPORT') {
+      return Promise.reject(new Error('FORBIDDEN'));
+    }
+    return this.inTransaction(manager, async (em) => {
+      await this.lock(em, [cmd.walletId]);
+      const before = await this.load(em, cmd.walletId);
+      const entries = before.correct(cmd.amount, cmd.ref, cmd.reason);
+      await this.save(em, cmd.walletId, entries, cmd.actor.id);
+      const after = before.apply(entries);
+      await em.insert(AuditRecordEntity, {
+        actor: cmd.actor.id,
+        action: 'WALLET_CORRECTION',
+        entityType: 'wallet',
+        entityId: cmd.walletId,
+        oldValue: `available ${before.available().toString()}, owed ${before.owed().toString()}`,
+        newValue: `available ${after.available().toString()}, owed ${after.owed().toString()}`,
+        reason: cmd.reason,
+      });
+    });
+  }
+
+  /** Lock one wallet, decide with the domain class, save the entries. */
+  private change(
+    cmd: Movement,
+    manager: EntityManager | undefined,
+    decide: (wallet: Wallet) => LedgerEntry[],
+  ): Promise<void> {
+    return this.inTransaction(manager, async (em) => {
+      await this.lock(em, [cmd.walletId]);
+      const wallet = await this.load(em, cmd.walletId);
+      await this.save(em, cmd.walletId, decide(wallet), cmd.actor);
+    });
+  }
+
+  private inTransaction<T>(
+    manager: EntityManager | undefined,
+    work: (em: EntityManager) => Promise<T>,
+  ): Promise<T> {
+    return manager ? work(manager) : this.dataSource.transaction(work);
+  }
+
+  /** SELECT ... FOR UPDATE, always in id order (no deadlocks). */
+  private async lock(em: EntityManager, walletIds: string[]): Promise<void> {
+    const ids = [...new Set(walletIds)].sort();
+    const rows: { id: string }[] = await em.query(
+      `SELECT id FROM wallets WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`,
+      [ids],
+    );
+    if (rows.length !== ids.length) {
+      throw new Error('WALLET_NOT_FOUND');
+    }
+  }
+
+  private async load(em: EntityManager, walletId: string): Promise<Wallet> {
+    const wallet = await em.findOneByOrFail(WalletEntity, { id: walletId });
+    return Wallet.withBalances(wallet.kind, await this.sums(em, walletId));
+  }
+
+  private async sums(em: EntityManager, walletId: string): Promise<Balances> {
+    const rows: { bucket: string; total: string }[] = await em.query(
+      `SELECT bucket, SUM(amount)::text AS total
+         FROM ledger_entries WHERE wallet_id = $1 GROUP BY bucket`,
+      [walletId],
+    );
+    const total = (bucket: string) =>
+      Money.of(rows.find((r) => r.bucket === bucket)?.total ?? '0');
+    return {
+      available: total('AVAILABLE'),
+      held: total('HELD'),
+      owed: total('OWED'),
+    };
+  }
+
+  private async save(
+    em: EntityManager,
+    walletId: string,
+    entries: LedgerEntry[],
+    actor: string,
+  ): Promise<void> {
+    if (entries.length === 0) {
+      return;
+    }
+    await em.insert(
+      LedgerEntryEntity,
+      entries.map((e) => ({
+        walletId,
+        transactionRef: e.transactionRef,
+        bucket: e.bucket,
+        amount: e.amount,
+        type: e.type,
+        reason: e.reason,
+        actor,
+      })),
+    );
+  }
+}
