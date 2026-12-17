@@ -42,16 +42,20 @@ export class NotificationsService implements DomainEventListener, OnModuleInit {
   ) {}
 
   onModuleInit(): void {
-    this.events.subscribe(this);
+    this.events.subscribe('notifications', this);
   }
 
-  /** Observer callback: never blocks or throws into the publisher. */
-  on(event: DomainEvent): void {
-    const work = this.handle(event).catch((error) =>
-      this.logger.error(`${event.type}: ${String(error)}`),
-    );
-    this.pending.add(work);
-    void work.finally(() => this.pending.delete(work));
+  /**
+   * Observer callback, from the "notifications" queue. The returned promise
+   * tells the transport when the event is handled: RabbitMQ acknowledges
+   * it then, and redelivers it if this fails.
+   */
+  on(event: DomainEvent): Promise<void> {
+    const work = this.handle(event);
+    const tracked = work.catch(() => undefined);
+    this.pending.add(tracked);
+    void tracked.finally(() => this.pending.delete(tracked));
+    return work;
   }
 
   /** Resolves when every notification started so far has been tried once (for tests). */
@@ -80,6 +84,18 @@ export class NotificationsService implements DomainEventListener, OnModuleInit {
       return;
     }
     const { user, input, reference } = found;
+    // NOT-05: a redelivered event (the broker delivers "at least once")
+    // must not create a second set.
+    if (
+      reference &&
+      (await this.dataSource.manager.existsBy(NotificationEntity, {
+        event: input.event,
+        reference,
+      }))
+    ) {
+      this.logger.log(`already notified: ${input.event} ${reference}`);
+      return;
+    }
     const settings = await this.dataSource.manager.findOneByOrFail(
       BusinessSettingsEntity,
       { id: 1 },
@@ -189,6 +205,9 @@ export class NotificationsService implements DomainEventListener, OnModuleInit {
         },
       };
     }
+    if (event.type !== 'VERIFICATION_APPROVED') {
+      return null; // not a notifying event (e.g. CALLBACK_CONFLICT)
+    }
     const user = await em.findOneByOrFail(UserAccountEntity, {
       id: event.userId,
     });
@@ -197,7 +216,7 @@ export class NotificationsService implements DomainEventListener, OnModuleInit {
     });
     return {
       user,
-      reference: null,
+      reference: event.requestId,
       input: {
         event: 'VERIFICATION_APPROVED',
         dailyLimit: settings.dailyLimitVerified,

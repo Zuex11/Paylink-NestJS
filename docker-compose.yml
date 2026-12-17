@@ -1,5 +1,5 @@
 # PayLink local stack.  Start everything with:  docker compose up --build
-# The API, PostgreSQL and the mock billers (ElectroCo, AquaCo, TopUpNet).
+# The API, PostgreSQL, RabbitMQ and the mock billers (ElectroCo, AquaCo, TopUpNet).
 
 services:
   db:
@@ -17,6 +17,18 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  rabbitmq:
+    # Notifications and Reconciliation receive their events through it.
+    image: rabbitmq:3-management-alpine
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
 
   mock-billers:
     build: ./mock-billers
@@ -37,6 +49,7 @@ services:
       MOCK_BILLERS_URL: http://mock-billers:4000
       TOPUPNET_SECRET: ${TOPUPNET_SECRET:-local-dev-only-topupnet-secret}
       PUBLIC_URL: http://api:3000
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
     ports:
       - "3000:3000"
     depends_on:
@@ -44,6 +57,8 @@ services:
         condition: service_healthy
       mock-billers:
         condition: service_started
+      rabbitmq:
+        condition: service_healthy
 
 volumes:
   db-data:

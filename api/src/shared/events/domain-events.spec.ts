@@ -10,8 +10,12 @@ describe('DomainEvents (in-process transport)', () => {
     const bus = new DomainEvents();
     const a: DomainEvent[] = [];
     const b: DomainEvent[] = [];
-    bus.subscribe('notifications', { on: async (e) => void a.push(e) });
-    bus.subscribe('reconciliation', { on: async (e) => void b.push(e) });
+    bus.subscribe('notifications', {
+      on: (e) => Promise.resolve(void a.push(e)),
+    });
+    bus.subscribe('reconciliation', {
+      on: (e) => Promise.resolve(void b.push(e)),
+    });
     bus.publish({ type: 'PAYMENT_COMPLETED', paymentId: 'p1' });
     await bus.idle();
     expect(a).toHaveLength(1);
@@ -25,7 +29,9 @@ describe('DomainEvents (in-process transport)', () => {
     const bus = new DomainEvents();
     const seen: string[] = [];
     bus.subscribe('broken', { on: () => Promise.reject(new Error('boom')) });
-    bus.subscribe('notifications', { on: async (e) => void seen.push(e.type) });
+    bus.subscribe('notifications', {
+      on: (e) => Promise.resolve(void seen.push(e.type)),
+    });
     expect(() => bus.publish({ type: 'TOP_UP', topUpId: 't1' })).not.toThrow();
     await bus.idle();
     expect(seen).toEqual(['TOP_UP']);

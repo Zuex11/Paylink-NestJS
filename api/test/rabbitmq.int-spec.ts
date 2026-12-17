@@ -32,8 +32,12 @@ maybe('RabbitMQ transport (real broker)', () => {
     const bus = await open();
     const a: DomainEvent[] = [];
     const b: DomainEvent[] = [];
-    await bus.subscribe(`${exchange}.a`, async (e) => void a.push(e));
-    await bus.subscribe(`${exchange}.b`, async (e) => void b.push(e));
+    await bus.subscribe(`${exchange}.a`, (e) =>
+      Promise.resolve(void a.push(e)),
+    );
+    await bus.subscribe(`${exchange}.b`, (e) =>
+      Promise.resolve(void b.push(e)),
+    );
     const id = randomUUID();
     await bus.publish({ id, type: 'PAYMENT_COMPLETED', paymentId: 'p1' });
     await waitFor(() => a.length === 1 && b.length === 1);
@@ -43,14 +47,14 @@ maybe('RabbitMQ transport (real broker)', () => {
   it('keeps a message for a consumer that starts later (durable queue, persistent message)', async () => {
     const queue = `${exchange}.late`;
     const first = await open();
-    await first.subscribe(queue, async () => undefined);
+    await first.subscribe(queue, () => Promise.resolve());
     await first.close();
     const publisher = await open();
     const id = randomUUID();
     await publisher.publish({ id, type: 'TOP_UP', topUpId: 't1' });
     const got: DomainEvent[] = [];
     const late = await open();
-    await late.subscribe(queue, async (e) => void got.push(e));
+    await late.subscribe(queue, (e) => Promise.resolve(void got.push(e)));
     await waitFor(() => got.some((e) => e.id === id));
     expect(got.map((e) => e.id)).toContain(id);
   });
@@ -58,9 +62,11 @@ maybe('RabbitMQ transport (real broker)', () => {
   it('a handler that fails gets the message again (acknowledged only after handling)', async () => {
     const bus = await open();
     let calls = 0;
-    await bus.subscribe(`${exchange}.retry`, async () => {
+    await bus.subscribe(`${exchange}.retry`, () => {
       calls += 1;
-      if (calls === 1) throw new Error('first try fails');
+      return calls === 1
+        ? Promise.reject(new Error('first try fails'))
+        : Promise.resolve();
     });
     await bus.publish({
       id: randomUUID(),

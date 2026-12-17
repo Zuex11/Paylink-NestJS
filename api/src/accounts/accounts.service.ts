@@ -226,6 +226,7 @@ export class AccountsService {
       this.events.publish({
         type: 'VERIFICATION_APPROVED',
         userId: decided.userId,
+        requestId: decided.id,
       });
     }
     return { id: decided.id, status: decided.status };

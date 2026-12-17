@@ -14,8 +14,8 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { refusal } from '../billers/biller-gateway';
 import { TOPUPNET_CODES } from '../billers/topupnet.gateway';
-import { ReconciliationDifferenceEntity } from '../reconciliation/entities/reconciliation-difference.entity';
 import { Public } from '../shared/auth/auth.decorators';
+import { DomainEvents } from '../shared/events/domain-events';
 import { PaymentEntity } from './entities/payment.entity';
 import { PaymentProcessor } from './payment-processor';
 
@@ -29,8 +29,9 @@ import { PaymentProcessor } from './payment-processor';
  *    is applied, so of several callbacks at the same moment one applies
  *    and the state machine refuses the others (CB-03).
  * 4. A later callback with the same result is a duplicate; with the
- *    opposite result it is a conflict, logged and flagged for the
- *    reconciliation report (CB-02, CB-05). Both answer 200 (CB-07).
+ *    opposite result it is a conflict, logged and published as a
+ *    CALLBACK_CONFLICT event for Reconciliation (CB-02, CB-05). Both
+ *    answer 200 (CB-07).
  */
 @Injectable()
 export class TopUpNetCallbacks {
@@ -39,6 +40,7 @@ export class TopUpNetCallbacks {
   constructor(
     private readonly dataSource: DataSource,
     private readonly processor: PaymentProcessor,
+    private readonly events: DomainEvents,
   ) {}
 
   async handle(
@@ -109,12 +111,8 @@ export class TopUpNetCallbacks {
     this.logger.warn(
       `conflicting callback for ${now.reference}: ${success ? 'success' : 'failed'} but it is ${now.state}`,
     );
-    await this.dataSource.manager.insert(ReconciliationDifferenceEntity, {
-      paymentId,
-      settlementFileId: null,
-      settlementLineId: null,
-      type: 'CONFLICTING_CALLBACK',
-    });
+    // Reconciliation flags it for support, as an event (event-driven).
+    this.events.publish({ type: 'CALLBACK_CONFLICT', paymentId });
   }
 
   private signedByTopUpNet(
