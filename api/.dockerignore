@@ -4,3 +4,4 @@ coverage
 .npmrc
 *.log
 .git
+.pg-test
