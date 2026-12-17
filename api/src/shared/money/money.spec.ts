@@ -53,6 +53,27 @@ describe('Money', () => {
       );
     });
 
+    it('"-0.00" becomes plain 0.00, not negative zero', () => {
+      const zero = Money.of('-0.00');
+      expect(zero.toString()).toBe('0.00');
+      expect(zero.isNegative()).toBe(false);
+      expect(zero.equals(Money.zero())).toBe(true);
+    });
+
+    it('rejects an over-long amount before parsing it', () => {
+      expect(() => Money.of('9'.repeat(5000))).toThrow('INVALID_AMOUNT');
+    });
+
+    it('does not copy an over-long input into the error message', () => {
+      let message = '';
+      try {
+        Money.of('9'.repeat(5000));
+      } catch (e) {
+        message = (e as Error).message;
+      }
+      expect(message.length).toBeLessThan(100);
+    });
+
     it('zero() is 0.00', () => {
       expect(Money.zero().toString()).toBe('0.00');
       expect(Money.zero().isZero()).toBe(true);
@@ -128,6 +149,46 @@ describe('Money', () => {
       expect(() =>
         Money.of('100.00').multiply(0.015 as unknown as string),
       ).toThrow('INVALID_RATE');
+    });
+
+    it('accepts rates with up to 4 decimals, like fee_rules.rate NUMERIC(7,4)', () => {
+      expect(Money.of('10000.00').multiply('0.0001').toString()).toBe('1.00');
+    });
+
+    it('rejects a rate with more than 4 decimals (the database would round it)', () => {
+      expect(() => Money.of('100.00').multiply('0.00015')).toThrow(
+        'INVALID_RATE',
+      );
+    });
+
+    it('rejects a long rate instead of rounding the result twice', () => {
+      // 1.00 x 0.00499...9 is just under 0.005, so the right answer is 0.00;
+      // rounding first to 40 digits made it exactly 0.005 and gave 0.01.
+      expect(() =>
+        Money.of('1.00').multiply(
+          '0.00499999999999999999999999999999999999999999',
+        ),
+      ).toThrow('INVALID_RATE');
+    });
+
+    it('rejects a rate too large for NUMERIC(7,4)', () => {
+      expect(() => Money.of('1.00').multiply('1000.0000')).toThrow(
+        'INVALID_RATE',
+      );
+    });
+
+    it('checks the size after rounding: a result that rounds down to the maximum fits', () => {
+      // 999,700,089,973.00 x 1.0003 = 999,999,999,999.9919 -> 999,999,999,999.99
+      expect(Money.of('999700089973.00').multiply('1.0003').toString()).toBe(
+        '999999999999.99',
+      );
+    });
+
+    it('checks the size after rounding: a result that rounds up past the maximum is refused', () => {
+      // 999,900,009,999.00 x 1.0001 = 999,999,999,999.9999 -> 1,000,000,000,000.00
+      expect(() => Money.of('999900009999.00').multiply('1.0001')).toThrow(
+        'INVALID_AMOUNT',
+      );
     });
   });
 
