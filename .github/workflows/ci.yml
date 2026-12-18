@@ -109,3 +109,47 @@ jobs:
       - name: Stop the stack
         if: always()
         run: docker compose down -v
+
+  # A good version, a broken one that must be rolled back, and a rollback by
+  # hand, on real Docker. Runs on every push, so the script that deploys to
+  # the laptop is tested before it is used there.
+  deploy-rehearsal:
+    name: Deploy and rollback rehearsal
+    runs-on: ubuntu-latest
+    needs: [build-lint-test, mock-billers]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - run: bash scripts/test-deploy.sh
+
+  # The real deploy: only main, only after every job above passed, and never
+  # for a pull request. It runs on the team laptop (self-hosted runner, see
+  # docs/deployment.md). Without the repository variable DEPLOY_ENABLED=true
+  # it is skipped, so CI stays green when no laptop is set up.
+  deploy:
+    name: Deploy to the team laptop
+    runs-on: [self-hosted, paylink]
+    needs:
+      [build-lint-test, mock-billers, docker-smoke-test, deploy-rehearsal]
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main'
+      && vars.DEPLOY_ENABLED == 'true'
+    timeout-minutes: 30
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build, start, check the health, roll back if it fails
+        run: bash scripts/paylink.sh deploy "${GITHUB_SHA::12}"
+
+      - name: What runs now
+        if: always()
+        run: |
+          {
+            echo "### Deployment"
+            echo '```'
+            bash scripts/paylink.sh status
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"

@@ -104,6 +104,8 @@ Business rules (fees, limits, timeouts, retry delays) are in the database (`fee_
 | `docs/spec/` | Testable rules (SPECs) the tests are checked against |
 | `docs/design/` | PlantUML diagrams and the design pattern notes |
 | `docs/adr/` | Architecture decision records and the quality analysis |
+| `scripts/paylink.sh` | Deploy, rollback and status, by hand or from the pipeline |
+| `docs/deployment.md` | How the pipeline deploys, the health check and the rollback step |
 | `docs/deployment-comparison.md` | Local deployment vs two cloud options |
 | `docs/prompt-log.md` | AI prompt log |
 
