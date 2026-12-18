@@ -72,10 +72,12 @@ export class ElectroCoGateway implements BillerGateway {
     }
   }
 
-  async inquire(meter: string): Promise<Money> {
+  async inquire(meter: string, signal?: AbortSignal): Promise<Money> {
     const res = await this.send(
       'GET',
       `/electroco/v2/bills/${encodeURIComponent(meter)}`,
+      '',
+      signal,
     );
     if (res.status === 404) {
       throw new Error('BILL_NOT_FOUND: ElectroCo has no bill for this meter.');
@@ -114,10 +116,12 @@ export class ElectroCoGateway implements BillerGateway {
     return { kind: 'refused', code: answer.code, reason: answer.reason };
   }
 
-  async status(reference: string): Promise<StatusAnswer> {
+  async status(reference: string, signal?: AbortSignal): Promise<StatusAnswer> {
     const res = await this.send(
       'GET',
       `/electroco/v2/payments/${encodeURIComponent(reference)}`,
+      '',
+      signal,
     );
     const body = (await res.json()) as { state?: string };
     const state = STATES[body.state ?? ''];
@@ -149,7 +153,12 @@ export class ElectroCoGateway implements BillerGateway {
    * ECV2-03: signs METHOD \n PATH_AND_QUERY \n TIMESTAMP \n BODY with
    * HMAC-SHA256 and sends the timestamp and signature as headers.
    */
-  private send(method: 'GET' | 'POST', path: string, body = '') {
+  private send(
+    method: 'GET' | 'POST',
+    path: string,
+    body = '',
+    signal?: AbortSignal,
+  ) {
     const timestamp = String(this.now());
     const signature = createHmac('sha256', this.secret)
       .update(`${method}\n${path}\n${timestamp}\n${body}`)
@@ -162,6 +171,7 @@ export class ElectroCoGateway implements BillerGateway {
         'x-electroco-signature': signature,
       },
       body: body || undefined,
+      signal,
     });
   }
 }

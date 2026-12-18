@@ -51,9 +51,10 @@ export class TopUpNetGateway implements BillerGateway {
         };
   }
 
-  async status(reference: string): Promise<StatusAnswer> {
+  async status(reference: string, signal?: AbortSignal): Promise<StatusAnswer> {
     const res = await fetch(
       `${this.baseUrl}/topupnet/topups/${encodeURIComponent(reference)}`,
+      { signal },
     );
     const body = (await res.json()) as { status: string };
     return body.status === 'PAID'

@@ -54,7 +54,7 @@ export interface CorrectionCommand {
  * Saves wallet operations to Postgres, safe when requests arrive at the
  * same moment (WAL-03, WAL-05, hard case 4).
  *
- * Every operation is one transaction that:
+ * Every operation that depends on a balance is one transaction that:
  *   1. locks the wallet row (SELECT ... FOR UPDATE), so a second request
  *      for the same wallet waits here until the first one commits;
  *   2. reads the balances (SUM of the ledger) after getting the lock;
@@ -81,6 +81,29 @@ export class WalletService {
       billerId: owner.billerId ?? null,
     });
     return saved.id;
+  }
+
+  /** PayLink's own fee income wallet (created by a migration). */
+  async feeIncomeWallet(manager?: EntityManager): Promise<string> {
+    const em = manager ?? this.dataSource.manager;
+    return (await em.findOneByOrFail(WalletEntity, { kind: 'FEE_INCOME' })).id;
+  }
+
+  /** What PayLink owes one biller; opened the first time it is needed. */
+  async billerWallet(
+    billerId: string,
+    manager?: EntityManager,
+  ): Promise<string> {
+    const em = manager ?? this.dataSource.manager;
+    const existing = await em.findOneBy(WalletEntity, { billerId });
+    if (existing) {
+      return existing.id;
+    }
+    await em.query(
+      `INSERT INTO wallets (kind, biller_id) VALUES ('BILLER_PAYABLE', $1) ON CONFLICT (biller_id) DO NOTHING`,
+      [billerId],
+    );
+    return (await em.findOneByOrFail(WalletEntity, { billerId })).id;
   }
 
   /** WAL-01: the balances are always computed from the ledger. */
@@ -116,11 +139,29 @@ export class WalletService {
     return this.change(cmd, manager, (w) => w.release(cmd.total, cmd.ref));
   }
 
-  /** PAY-03: fee income, agent commission, money owed to a biller. */
+  /**
+   * PAY-03: fee income, agent commission, money owed to a biller.
+   *
+   * The one operation without the wallet lock. A credit only adds money,
+   * so it needs no balance and can break no rule (WAL-03 is about holds),
+   * and entries are only ever inserted, so none can be lost (WAL-05). With
+   * the lock, every payment in PayLink would queue on the one fee income
+   * wallet while its whole ledger is summed.
+   */
   credit(cmd: CreditCommand, manager?: EntityManager): Promise<void> {
-    return this.change(cmd, manager, (w) =>
-      w.credit(cmd.amount, cmd.type, cmd.ref, cmd.reason),
-    );
+    return this.inTransaction(manager, async (em) => {
+      const wallet = await em.findOneBy(WalletEntity, { id: cmd.walletId });
+      if (!wallet) {
+        throw new Error('WALLET_NOT_FOUND');
+      }
+      const entries = Wallet.open(wallet.kind).credit(
+        cmd.amount,
+        cmd.type,
+        cmd.ref,
+        cmd.reason,
+      );
+      await this.save(em, cmd.walletId, entries, cmd.actor);
+    });
   }
 
   /**
