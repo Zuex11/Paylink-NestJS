@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Proposed (to be accepted by Yomna Abbas, architecture lead in Phase 2) |
+| **Status** | Accepted by Yomna Abbas, architecture lead in Phase 2, on 2026-12-18 |
 | **Date** | 2026-12-18 |
 | **Related** | ADR 0001, ADR 0003, NOT-03, NOT-05, CB-05, brief section 3 item 4 (event-driven evolution) |
 
