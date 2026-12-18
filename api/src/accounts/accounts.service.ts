@@ -4,7 +4,7 @@ import { randomInt } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { AuditRecordEntity } from '../audit/entities/audit-record.entity';
 import { DomainEvents } from '../shared/events/domain-events';
-import { WalletEntity } from '../wallet/entities/wallet.entity';
+import { WalletService } from '../wallet/wallet.service';
 import { UserAccountEntity } from './entities/user-account.entity';
 import { VerificationRequestEntity } from './entities/verification-request.entity';
 import { hashPassword, verifyPassword } from './password';
@@ -24,6 +24,7 @@ export class AccountsService {
     private readonly dataSource: DataSource,
     private readonly jwt: JwtService,
     private readonly sms: MockSmsProvider,
+    private readonly wallets: WalletService,
     @Optional() private readonly events: DomainEvents = new DomainEvents(),
   ) {}
 
@@ -51,11 +52,11 @@ export class AccountsService {
         verificationLevel: 'BASIC',
         otpHash: hashPassword(otp),
       });
-      await em.save(WalletEntity, {
-        kind: 'CUSTOMER',
-        userAccountId: saved.id,
-        billerId: null,
-      });
+      await this.wallets.openWallet(
+        'CUSTOMER',
+        { userAccountId: saved.id },
+        em,
+      );
       return saved;
     });
     // The OTP can be resent on request (US-02), so a failed send is only logged.

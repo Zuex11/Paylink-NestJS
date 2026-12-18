@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { AccountsModule } from '../accounts/accounts.module';
 import { BillersModule } from '../billers/billers.module';
 import { CatalogModule } from '../catalog/catalog.module';
 import { FeesModule } from '../fees/fees.module';
@@ -15,7 +16,13 @@ import {
 
 /** Payment Processing: creating, sending and finishing payments. */
 @Module({
-  imports: [WalletModule, FeesModule, CatalogModule, BillersModule],
+  imports: [
+    AccountsModule,
+    WalletModule,
+    FeesModule,
+    CatalogModule,
+    BillersModule,
+  ],
   controllers: [PaymentsController, TopUpNetCallbacksController],
   providers: [
     PaymentsService,

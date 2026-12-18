@@ -584,7 +584,7 @@ describe('WAL-04 / US-07: a cash top-up credits a customer wallet only', () => {
   });
 });
 
-describe('PayLink\'s own wallets do not make payments queue (NFR-2, WAL-05)', () => {
+describe("PayLink's own wallets do not make payments queue (NFR-2, WAL-05)", () => {
   it.each(['FEE_INCOME', 'BILLER_PAYABLE'] as const)(
     'a %s credit does not wait for another payment that is still saving',
     async (kind) => {

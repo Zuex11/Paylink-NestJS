@@ -1,5 +1,6 @@
 import { DataSource } from 'typeorm';
 import { BillerGatewayFactory } from '../src/billers/biller-gateway.factory';
+import { AccountAccess } from '../src/accounts/account-access';
 import { CatalogService } from '../src/catalog/catalog.service';
 import { FeesService } from '../src/fees/fees.service';
 import { PaymentEntity } from '../src/payments/entities/payment.entity';
@@ -33,7 +34,13 @@ beforeAll(async () => {
   wallets = new WalletService(ds);
   const fees = new FeesService(ds);
   const gateways = new BillerGatewayFactory();
-  payments = new PaymentsService(ds, wallets, fees, new CatalogService(ds));
+  payments = new PaymentsService(
+    ds,
+    wallets,
+    fees,
+    new CatalogService(ds),
+    new AccountAccess(),
+  );
   processor = new PaymentProcessor(ds, wallets, fees, gateways);
   scheduler = new RequeryScheduler(ds, processor, gateways);
   electroCo = await service('ElectroCo', 'ELECTRICITY', 'REST_JSON');

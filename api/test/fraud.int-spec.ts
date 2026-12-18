@@ -1,4 +1,5 @@
 import { DataSource } from 'typeorm';
+import { AccountAccess } from '../src/accounts/account-access';
 import { CatalogService } from '../src/catalog/catalog.service';
 import { FeesService } from '../src/fees/fees.service';
 import { PaymentEntity } from '../src/payments/entities/payment.entity';
@@ -31,6 +32,7 @@ beforeAll(async () => {
     wallets,
     new FeesService(ds),
     new CatalogService(ds),
+    new AccountAccess(),
   );
   topUps = new TopUpsService(ds, wallets);
   const [b]: { id: string }[] = await ds.query(

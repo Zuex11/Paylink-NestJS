@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { DataSource, EntityManager, MoreThan } from 'typeorm';
+import { AccountAccess } from '../accounts/account-access';
 import { CatalogService } from '../catalog/catalog.service';
 import { cairoDate } from '../fees/domain/cairo-date';
 import { paymentChecks } from '../fraud/fraud-checks';
@@ -65,6 +66,7 @@ export class PaymentsService {
     private readonly wallets: WalletService,
     private readonly fees: FeesService,
     private readonly catalog: CatalogService,
+    private readonly accounts: AccountAccess,
   ) {}
 
   async create(req: CreatePaymentRequest): Promise<PaymentEntity> {
@@ -154,10 +156,7 @@ export class PaymentsService {
       await this.record(em, payment.id, null, stateOf('Initiated'), 'created');
 
       if (velocity) {
-        await em.query(
-          `UPDATE user_accounts SET payments_blocked_until = $2 WHERE id = $1`,
-          [customer.id, velocity.blockUntil],
-        );
+        await this.accounts.blockPayments(em, customer.id, velocity.blockUntil);
       }
       let rejection =
         (velocity && { code: velocity.code, message: velocity.message }) ??
@@ -227,18 +226,7 @@ export class PaymentsService {
 
   /** Locks the sender and the customer (always in id order). */
   private async lockUsers(em: EntityManager, req: CreatePaymentRequest) {
-    const ids = [...new Set([req.senderId, req.customerId])].sort();
-    const rows: {
-      id: string;
-      role: string;
-      verification_level: string | null;
-      status: string;
-      payments_blocked_until: Date | null;
-    }[] = await em.query(
-      `SELECT id, role, verification_level, status, payments_blocked_until FROM user_accounts
-          WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`,
-      [ids],
-    );
+    const rows = await this.accounts.lock(em, [req.senderId, req.customerId]);
     const sender = rows.find((r) => r.id === req.senderId);
     const customer = rows.find((r) => r.id === req.customerId);
     if (!sender || !customer) {
