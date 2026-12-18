@@ -13,7 +13,8 @@ const t = new TestApp('accounts_e2e');
 let phone = 1000;
 const nextPhone = () => `01${String((phone += 1)).padStart(9, '0')}`;
 const PASSWORD = 'Sara-pass-123';
-const DECLINED_CARD = '4000000000000002';
+/** D2: any card number ending in 0000 is declined. */
+const DECLINED_CARD = '4111111111110000';
 const GOOD_CARD = '4242424242424242';
 
 beforeAll(async () => {
@@ -319,6 +320,20 @@ describe('US-05, US-06, US-09, US-10: card top-ups', () => {
       ).code,
     ).toBe('CARD_DECLINED');
     expect((await wallet(sara.token)).available).toBe('100.00');
+  });
+
+  it.each([
+    ['4000000000000000', 422],
+    ['5555555555550000', 422],
+    ['4111111111110001', 201],
+    ['4111111111100000', 422],
+    ['4000000000000002', 201],
+  ])('D2: card %s -> %i (declined only when it ends in 0000)', async (card, status) => {
+    const sara = await activeCustomer();
+    await cardTopUp(sara.token, '500.00', 'D2', card).expect(status);
+    expect((await wallet(sara.token)).available).toBe(
+      status === 201 ? '500.00' : '0.00',
+    );
   });
 
   it('US-09: 4.99 and 70,000.01 refused with their messages; 5.00 and 70,000.00 accepted', async () => {
