@@ -23,15 +23,27 @@ Stop with `Ctrl+C`, then `docker compose down` (add `-v` to also delete the data
 
 | Service | Address | What it is |
 |---|---|---|
-| API | http://localhost:3000 | PayLink |
+| Web page | http://localhost:3000 | A simple page for customers (register, top up, pay) and admins (add the billers) |
+| API | http://localhost:3000 | PayLink, on the same address; `/health` shows it is up |
 | API docs (Swagger) | http://localhost:3000/docs | Every endpoint, with "Try it out" |
 | PostgreSQL | localhost:5432 | The database; migrations run when the API starts |
 | RabbitMQ | http://localhost:15672 (guest / guest) | Events for Notifications and Reconciliation |
 | Mock billers | http://localhost:4000 | ElectroCo (JSON, API v2, signed requests), AquaCo (XML, 2 to 4 s), TopUpNet (asynchronous callbacks) |
 
-## Try it
+## Try it on the web page
 
-Everything below can be done in Swagger at http://localhost:3000/docs: call **POST /auth/sign-in**, copy the `token`, click **Authorize** and paste it.
+Open http://localhost:3000.
+
+1. **Sign in as the admin:** phone `01000000001`, password `local-dev-only-admin` (fake, for development only). Click **Add the demo billers**, then sign out.
+2. **Create an account** with any made-up number such as `01012345678`. The code is not sent by SMS; find it in the API log: `docker compose logs api | grep "Your PayLink code"`.
+3. **Top up** with any made-up 16-digit card number. A number ending in `0000` is declined.
+4. **Pay ElectroCo** for meter `12345678901`: it is paid at once. Meter `12345678888` is refused, and the money comes back. Meter `12345677777` answers too late: the money is held, then returned.
+
+More than 5 payments in a minute block the account for 10 minutes (the velocity rule).
+
+## Try it in Swagger
+
+The page covers customers and admins; agents and support use Swagger. Everything below can be done in Swagger at http://localhost:3000/docs: call **POST /auth/sign-in**, copy the `token`, click **Authorize** and paste it.
 
 1. **Sign in as the admin.** On a fresh database the API creates one admin from configuration (decision B3). Local defaults (fake, for development only): phone `01000000001`, password `local-dev-only-admin`. Change them in `.env` (see `.env.example`).
 2. **Add a biller** with **POST /admin/billers** as the admin, for example:
@@ -84,6 +96,7 @@ Business rules (fees, limits, timeouts, retry delays) are in the database (`fee_
 | Path | What it is |
 |---|---|
 | `api/` | The PayLink NestJS application, one folder per module |
+| `api/public/` | The simple web page (plain HTML, CSS and JavaScript) |
 | `mock-billers/` | The three mock billers (plain Node, no dependencies) |
 | `docker-compose.yml` | API, PostgreSQL, RabbitMQ and the mock billers |
 | `.github/workflows/ci.yml` | CI: build, lint, unit / integration / API tests, coverage gate (70% on domain logic), mock biller tests, docker compose smoke test |
@@ -106,6 +119,7 @@ npm test              # unit tests
 npm run test:cov      # unit tests with the coverage gate
 npm run test:int      # integration tests (real PostgreSQL)
 npm run test:e2e      # API tests
+npm run local         # the whole app at http://localhost:3000, with an empty database that is deleted when you stop it
 
 cd ../mock-billers
 npm test

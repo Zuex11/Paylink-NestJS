@@ -1,0 +1,53 @@
+[
+  {
+    "name": "ElectroCo",
+    "category": "ELECTRICITY",
+    "integrationType": "REST_JSON",
+    "services": [
+      {
+        "name": "Electricity bill",
+        "minAmount": "5.00",
+        "maxAmount": "10000.00",
+        "allowsPartialPayment": false,
+        "amountSource": "BILL_INQUIRY",
+        "inputFields": [
+          { "name": "Meter number", "type": "text", "required": true, "validationRule": "^\\d{11}$" }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "AquaCo",
+    "category": "WATER",
+    "integrationType": "SOAP_XML",
+    "services": [
+      {
+        "name": "Water bill",
+        "minAmount": "5.00",
+        "maxAmount": "10000.00",
+        "allowsPartialPayment": false,
+        "amountSource": "BILL_INQUIRY",
+        "inputFields": [
+          { "name": "Account number", "type": "text", "required": true, "validationRule": "^\\d{5,11}$" }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "TopUpNet",
+    "category": "MOBILE",
+    "integrationType": "ASYNC_CALLBACK",
+    "services": [
+      {
+        "name": "Mobile top-up",
+        "minAmount": "5.00",
+        "maxAmount": "10000.00",
+        "allowsPartialPayment": false,
+        "amountSource": "CUSTOMER_ENTERED",
+        "inputFields": [
+          { "name": "Mobile number", "type": "text", "required": true, "validationRule": "^01\\d{9}$" }
+        ]
+      }
+    ]
+  }
+]

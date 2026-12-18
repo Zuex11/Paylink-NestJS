@@ -1,0 +1,258 @@
+:root {
+  --ink: #17302e;
+  --soft: #55706d;
+  --page: #eef3f1;
+  --card: #ffffff;
+  --line: #cfdbd8;
+  --brand: #12403d;
+  --accent: #f2b134;
+  --good: #1a6b45;
+  --bad: #a5312a;
+  color-scheme: light;
+}
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--ink);
+  font:
+    1rem/1.5 system-ui,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+}
+header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.75rem clamp(1rem, 4vw, 2.5rem);
+  background: var(--brand);
+  color: #fff;
+}
+.brand {
+  color: #fff;
+  font-size: 1.25rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+#session {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+main {
+  max-width: 62rem;
+  margin: 0 auto;
+  padding: 1.5rem clamp(1rem, 4vw, 2.5rem) 4rem;
+}
+.narrow {
+  max-width: 26rem;
+  margin: 0 auto;
+}
+h1,
+h2 {
+  margin: 0 0 1rem;
+  line-height: 1.25;
+  text-wrap: balance;
+}
+h1 {
+  font-size: 1.5rem;
+}
+h2 {
+  font-size: 1.125rem;
+}
+a {
+  color: inherit;
+}
+
+.card,
+.receipt {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 1.25rem;
+  margin-bottom: 1.25rem;
+}
+.columns {
+  display: grid;
+  gap: 0 1.25rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  align-items: start;
+}
+
+.balance {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem 3rem;
+  align-items: end;
+  margin: 0.5rem 0 1.75rem;
+}
+.balance h2 {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 500;
+  color: var(--soft);
+}
+.amount {
+  margin: 0;
+  font-size: clamp(2rem, 7vw, 2.75rem);
+  font-weight: 700;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+.amount.small {
+  font-size: 1.4rem;
+  font-weight: 600;
+}
+
+label {
+  display: block;
+  margin-bottom: 1rem;
+  font-weight: 500;
+}
+input,
+select {
+  display: block;
+  width: 100%;
+  margin-top: 0.3rem;
+  padding: 0.6rem 0.7rem;
+  font: inherit;
+  color: inherit;
+  background: #fff;
+  border: 1px solid #748d89;
+  border-radius: 6px;
+}
+button {
+  padding: 0.65rem 1.1rem;
+  font: inherit;
+  font-weight: 600;
+  color: #fff;
+  background: var(--brand);
+  border: 1px solid var(--brand);
+  border-radius: 6px;
+  cursor: pointer;
+}
+button:hover {
+  background: #1b5a55;
+}
+button:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+button.quiet {
+  color: inherit;
+  background: transparent;
+  border-color: currentColor;
+}
+button.quiet:hover {
+  background: rgb(127 160 155 / 0.2);
+}
+button.link {
+  padding: 0;
+  color: var(--brand);
+  background: none;
+  border: 0;
+  text-decoration: underline;
+}
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+/* Boxes the page moves the focus to, so a screen reader reads them. */
+[tabindex='-1']:focus {
+  outline: none;
+}
+.hint {
+  margin: 1rem 0 0;
+  font-size: 0.9rem;
+  color: var(--soft);
+}
+
+#notice {
+  max-width: 44rem;
+  margin: 0 auto 1.25rem;
+  padding: 0.75rem 1rem;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+#notice.bad {
+  color: var(--bad);
+  border-color: var(--bad);
+}
+#notice.good {
+  color: var(--good);
+  border-color: var(--good);
+}
+
+/* The bill and the result look like a paper receipt. */
+.receipt {
+  border-radius: 2px;
+  border-top: 5px solid var(--accent);
+}
+.receipt.good {
+  border-top-color: var(--good);
+}
+.receipt.bad {
+  border-top-color: var(--bad);
+}
+dl {
+  margin: 0 0 1.25rem;
+  font-variant-numeric: tabular-nums;
+}
+dl div {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.4rem 0;
+  border-bottom: 1px dotted #748d89;
+}
+dl .total {
+  font-size: 1.15rem;
+  font-weight: 700;
+  border-bottom: 0;
+}
+dt,
+dd {
+  margin: 0;
+}
+dd {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+ul {
+  list-style: none;
+  margin: 0 0 1rem;
+  padding: 0;
+}
+li {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.6rem 0;
+  border-bottom: 1px solid var(--line);
+}
+li:last-child {
+  border-bottom: 0;
+}
+li span {
+  display: block;
+}
+li .detail {
+  font-size: 0.875rem;
+  color: var(--soft);
+  overflow-wrap: anywhere;
+}
+li .money {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}

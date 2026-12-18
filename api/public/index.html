@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PayLink</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="/">PayLink</a>
+      <div id="session" hidden>
+        <span id="who"></span>
+        <button type="button" class="quiet" id="sign-out">Sign out</button>
+      </div>
+    </header>
+
+    <main>
+      <p id="notice" role="status" tabindex="-1" hidden></p>
+
+      <!-- Signed out -->
+      <section id="view-signed-out" class="narrow" hidden>
+        <form id="sign-in" class="card">
+          <h1>Sign in</h1>
+          <label>Mobile number
+            <input name="phoneNumber" inputmode="numeric" autocomplete="username" pattern="01\d{9}" placeholder="01012345678" title="01 followed by 9 digits" required />
+          </label>
+          <label>Password
+            <input name="password" type="password" autocomplete="current-password" required />
+          </label>
+          <button>Sign in</button>
+          <p class="hint">New to PayLink? <button type="button" class="link" data-show="register">Create an account</button></p>
+        </form>
+
+        <form id="register" class="card" hidden>
+          <h1>Create an account</h1>
+          <label>Mobile number
+            <input name="phoneNumber" inputmode="numeric" autocomplete="username" pattern="01\d{9}" placeholder="01012345678" title="01 followed by 9 digits" required />
+          </label>
+          <label>Password, at least 8 characters
+            <input name="password" type="password" autocomplete="new-password" minlength="8" required />
+          </label>
+          <label>Email (optional)
+            <input name="email" type="email" autocomplete="email" />
+          </label>
+          <button>Create account</button>
+          <p class="hint">Already registered? <button type="button" class="link" data-show="sign-in">Sign in</button></p>
+        </form>
+
+        <form id="verify" class="card" hidden>
+          <h1>Enter your code</h1>
+          <p>We sent a 6-digit code to <strong id="verify-phone"></strong>.</p>
+          <label>Code
+            <input name="otp" inputmode="numeric" autocomplete="one-time-code" pattern="\d{6}" title="6 digits" required />
+          </label>
+          <button>Verify</button>
+          <p class="hint">Demo: no real SMS is sent. The code is in the API log.</p>
+        </form>
+      </section>
+
+      <!-- Customer -->
+      <section id="view-customer" hidden>
+        <div class="balance">
+          <div>
+            <h2>Available</h2>
+            <p class="amount"><span id="available">0.00</span> EGP</p>
+          </div>
+          <div>
+            <h2>On hold</h2>
+            <p class="amount small"><span id="held">0.00</span> EGP</p>
+          </div>
+        </div>
+
+        <div class="columns">
+          <div>
+            <form id="choose" class="card">
+              <h2>Pay a bill</h2>
+              <p id="no-billers" hidden>No billers yet. An admin adds them first.</p>
+              <label id="service-label">Bill
+                <select name="service" required></select>
+              </label>
+              <div id="fields"></div>
+              <button>Check the bill</button>
+            </form>
+
+            <form id="confirm" class="receipt" tabindex="-1" hidden>
+              <h2 id="confirm-title"></h2>
+              <dl>
+                <div><dt>Bill</dt><dd id="bill-amount"></dd></div>
+                <div><dt>Service fee</dt><dd id="bill-fee"></dd></div>
+                <div class="total"><dt>Total</dt><dd id="bill-total"></dd></div>
+              </dl>
+              <button id="pay">Pay</button>
+              <button type="button" class="quiet" id="cancel">Cancel</button>
+            </form>
+
+            <div id="result" class="receipt" tabindex="-1" aria-live="polite" hidden>
+              <h2 id="result-title"></h2>
+              <p id="result-text"></p>
+              <dl>
+                <div><dt>Reference</dt><dd id="result-reference"></dd></div>
+                <div class="total"><dt>Total</dt><dd id="result-total"></dd></div>
+              </dl>
+              <button type="button" class="quiet" id="again">Pay another bill</button>
+            </div>
+          </div>
+
+          <div>
+            <form id="top-up" class="card">
+              <h2>Top up by card</h2>
+              <label>Amount in EGP
+                <input name="amount" inputmode="decimal" autocomplete="off" pattern="\d{1,12}(\.\d{1,2})?" title="For example 500 or 500.50" required />
+              </label>
+              <label>Card number
+                <input name="cardNumber" inputmode="numeric" autocomplete="off" pattern="\d{16}" title="16 digits" required />
+              </label>
+              <button>Top up</button>
+              <p class="hint">Demo: use any made-up 16 digits, never a real card. Numbers ending in 0000 are declined.</p>
+            </form>
+
+            <section class="card">
+              <h2>Activity</h2>
+              <p id="no-activity">Nothing yet. Top up to get started.</p>
+              <ul id="activity"></ul>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <!-- Admin -->
+      <section id="view-admin" class="narrow" hidden>
+        <div class="card">
+          <h1>Billers</h1>
+          <p id="admin-empty" hidden>No billers yet. Customers cannot pay until there is one.</p>
+          <ul id="billers"></ul>
+          <button type="button" id="add-billers">Add the demo billers</button>
+          <p class="hint">Adds ElectroCo, AquaCo and TopUpNet. To edit or disable a biller, use the <a href="/docs">API docs</a>.</p>
+        </div>
+      </section>
+
+      <!-- Agent, support -->
+      <section id="view-other" class="narrow" hidden>
+        <div class="card">
+          <h1>Use the API docs</h1>
+          <p>This page is for customers and admins. Agents and support work through the <a href="/docs">API docs</a>.</p>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>
