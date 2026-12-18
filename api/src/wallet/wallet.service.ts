@@ -50,6 +50,9 @@ export interface CorrectionCommand {
   actor: { id: string; role: 'CUSTOMER' | 'AGENT' | 'SUPPORT' | 'ADMIN' };
 }
 
+/** PostgreSQL's code when a row points to one that does not exist. */
+const NO_SUCH_ROW = '23503';
+
 /**
  * Saves wallet operations to Postgres, safe when requests arrive at the
  * same moment (WAL-03, WAL-05, hard case 4).
@@ -150,17 +153,19 @@ export class WalletService {
    */
   credit(cmd: CreditCommand, manager?: EntityManager): Promise<void> {
     return this.inTransaction(manager, async (em) => {
-      const wallet = await em.findOneBy(WalletEntity, { id: cmd.walletId });
-      if (!wallet) {
-        throw new Error('WALLET_NOT_FOUND');
-      }
-      const entries = Wallet.open(wallet.kind).credit(
+      // The entries of a credit are the same for every kind of wallet.
+      const entries = Wallet.open('CUSTOMER').credit(
         cmd.amount,
         cmd.type,
         cmd.ref,
         cmd.reason,
       );
-      await this.save(em, cmd.walletId, entries, cmd.actor);
+      await this.save(em, cmd.walletId, entries, cmd.actor).catch((error) => {
+        const { driverError } = error as { driverError?: { code?: string } };
+        throw driverError?.code === NO_SUCH_ROW
+          ? new Error('WALLET_NOT_FOUND')
+          : error;
+      });
     });
   }
 
@@ -172,9 +177,12 @@ export class WalletService {
    */
   cashTopUp(cmd: CashTopUpCommand, manager?: EntityManager): Promise<void> {
     return this.inTransaction(manager, async (em) => {
-      await this.lock(em, [cmd.floatWalletId, cmd.customerWalletId]);
-      const float = await this.load(em, cmd.floatWalletId);
-      const customer = await this.load(em, cmd.customerWalletId);
+      const locked = await this.lock(em, [
+        cmd.floatWalletId,
+        cmd.customerWalletId,
+      ]);
+      const float = await this.load(em, locked, cmd.floatWalletId);
+      const customer = await this.load(em, locked, cmd.customerWalletId);
       // WAL-04, US-07: the cash goes to a customer. This also refuses the
       // float itself, which is an AGENT_FLOAT.
       if (customer.kind !== 'CUSTOMER') {
@@ -196,8 +204,8 @@ export class WalletService {
       return Promise.reject(new Error('FORBIDDEN'));
     }
     return this.inTransaction(manager, async (em) => {
-      await this.lock(em, [cmd.walletId]);
-      const before = await this.load(em, cmd.walletId);
+      const locked = await this.lock(em, [cmd.walletId]);
+      const before = await this.load(em, locked, cmd.walletId);
       const entries = before.correct(cmd.amount, cmd.ref, cmd.reason);
       await this.save(em, cmd.walletId, entries, cmd.actor.id);
       const after = before.apply(entries);
@@ -220,8 +228,8 @@ export class WalletService {
     decide: (wallet: Wallet) => LedgerEntry[],
   ): Promise<void> {
     return this.inTransaction(manager, async (em) => {
-      await this.lock(em, [cmd.walletId]);
-      const wallet = await this.load(em, cmd.walletId);
+      const locked = await this.lock(em, [cmd.walletId]);
+      const wallet = await this.load(em, locked, cmd.walletId);
       await this.save(em, cmd.walletId, decide(wallet), cmd.actor);
     });
   }
@@ -246,20 +254,29 @@ export class WalletService {
   }
 
   /** SELECT ... FOR UPDATE, always in id order (no deadlocks). */
-  private async lock(em: EntityManager, walletIds: string[]): Promise<void> {
+  private async lock(
+    em: EntityManager,
+    walletIds: string[],
+  ): Promise<Map<string, WalletKind>> {
     const ids = [...new Set(walletIds)].sort();
-    const rows: { id: string }[] = await em.query(
-      `SELECT id FROM wallets WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`,
+    const rows: { id: string; kind: WalletKind }[] = await em.query(
+      `SELECT id, kind FROM wallets WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`,
       [ids],
     );
     if (rows.length !== ids.length) {
       throw new Error('WALLET_NOT_FOUND');
     }
+    return new Map(rows.map((r) => [r.id, r.kind]));
   }
 
-  private async load(em: EntityManager, walletId: string): Promise<Wallet> {
-    const wallet = await em.findOneByOrFail(WalletEntity, { id: walletId });
-    return Wallet.withBalances(wallet.kind, await this.sums(em, walletId));
+  /** A wallet this transaction has locked. */
+  private async load(
+    em: EntityManager,
+    locked: Map<string, WalletKind>,
+    walletId: string,
+  ): Promise<Wallet> {
+    const kind = locked.get(walletId)!;
+    return Wallet.withBalances(kind, await this.sums(em, walletId));
   }
 
   private async sums(em: EntityManager, walletId: string): Promise<Balances> {

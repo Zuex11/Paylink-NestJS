@@ -161,7 +161,7 @@ export class NotificationsService implements DomainEventListener, OnModuleInit {
       const payment = await em.findOneByOrFail(PaymentEntity, {
         id: event.paymentId,
       });
-      const service = await em.findOneOrFail(BillerServiceEntity, {
+      const [service] = await em.find(BillerServiceEntity, {
         where: { id: payment.billerServiceId },
         relations: { biller: true },
       });

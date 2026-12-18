@@ -154,8 +154,6 @@ export class PaymentsService {
         nextRequeryAt: null,
         createdAt: at,
       });
-      await em.save(payment);
-      await this.record(em, payment.id, null, stateOf('Initiated'), 'created');
 
       if (velocity) {
         await this.accounts.blockPayments(em, customer.id, velocity.blockUntil);
@@ -197,7 +195,10 @@ export class PaymentsService {
         : new Date(Date.now() + SEND_WITHIN_MS);
       payment.reasonCode = rejection?.code ?? null;
       payment.reason = rejection?.message ?? null;
+      // Saved once, with its result: the checks and the hold above are in
+      // this transaction, so nobody can see it in between.
       await em.save(payment);
+      await this.record(em, payment.id, null, from, 'created');
       await this.record(
         em,
         payment.id,

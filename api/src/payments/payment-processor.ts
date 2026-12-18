@@ -219,13 +219,8 @@ export class PaymentProcessor {
   private async markSent(paymentId: string) {
     return this.dataSource.transaction(async (em) => {
       const payment = await this.lockPayment(em, paymentId);
-      await this.move(
-        em,
-        payment,
-        stateOf(payment.state).send(),
-        'sent to the biller',
-      );
-      const service = await em.findOneOrFail(BillerServiceEntity, {
+      const sent = stateOf(payment.state).send();
+      const [service] = await em.find(BillerServiceEntity, {
         where: { id: payment.billerServiceId },
         relations: { biller: true },
       });
@@ -244,7 +239,7 @@ export class PaymentProcessor {
             ? settings.callbackTimeoutMinutes * 60_000
             : settings.billerTimeoutSeconds * 1000 + ANSWER_GRACE_MS),
       );
-      await em.save(payment);
+      await this.move(em, payment, sent, 'sent to the biller');
       return {
         payment,
         integrationType: service.biller!.integrationType,
@@ -280,7 +275,18 @@ export class PaymentProcessor {
   ) {
     const from = payment.state;
     payment.state = to.name;
-    await em.save(payment);
+    // Everything a payment can change after it was created. update, not
+    // save: save reads the row again first, and it is locked here anyway.
+    await em.update(PaymentEntity, payment.id, {
+      state: payment.state,
+      reasonCode: payment.reasonCode,
+      reason: payment.reason,
+      commission: payment.commission,
+      requeryCount: payment.requeryCount,
+      nextRequeryAt: payment.nextRequeryAt,
+      requeryDelaysMinutes: payment.requeryDelaysMinutes,
+      unknownAt: payment.unknownAt,
+    });
     await em.insert(PaymentStateChangeEntity, {
       paymentId: payment.id,
       fromState: from,
@@ -289,14 +295,14 @@ export class PaymentProcessor {
     });
   }
 
-  private async lockPayment(
+  private lockPayment(
     em: EntityManager,
     paymentId: string,
   ): Promise<PaymentEntity> {
-    await em.query(`SELECT id FROM payments WHERE id = $1 FOR UPDATE`, [
-      paymentId,
-    ]);
-    return em.findOneByOrFail(PaymentEntity, { id: paymentId });
+    return em.findOneOrFail(PaymentEntity, {
+      where: { id: paymentId },
+      lock: { mode: 'pessimistic_write' },
+    });
   }
 
   private load(paymentId: string): Promise<PaymentEntity> {
