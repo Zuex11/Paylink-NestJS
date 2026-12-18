@@ -20,7 +20,32 @@ interface ScheduledCommand {
   execute(): Promise<void>;
 }
 
-/** CB-06: no TopUpNet callback within the wait -> Unknown, re-queries start. */
+/**
+ * A taken payment comes due again after this time, unless its command
+ * finished: the API may stop in between. Longer than a round can take.
+ */
+const TAKEN_MS = 10 * 60_000;
+/** Commands running at the same time, so one slow biller holds up few. */
+const AT_ONCE = 20;
+
+/** Held but never sent, because the API stopped in between: send it now. */
+class SendCommand implements ScheduledCommand {
+  constructor(
+    private readonly processor: PaymentProcessor,
+    private readonly paymentId: string,
+  ) {}
+
+  async execute(): Promise<void> {
+    // It is marked SentToBiller before the biller is called, so a payment
+    // that is still FundsHeld was never sent.
+    await this.processor.process(this.paymentId);
+  }
+}
+
+/**
+ * No result within the wait -> Unknown, re-queries start: no TopUpNet
+ * callback (CB-06), or the API stopped while a biller was answering.
+ */
 class CallbackDeadlineCommand implements ScheduledCommand {
   constructor(
     private readonly processor: PaymentProcessor,
@@ -145,42 +170,54 @@ export class RequeryScheduler implements OnModuleInit, OnModuleDestroy {
   /** Runs every command due at `now`; returns how many ran. */
   async runDue(now: Date): Promise<number> {
     const commands = (await this.claimDue(now)).map((p) =>
-      p.state === 'SentToBiller'
-        ? new CallbackDeadlineCommand(this.processor, p.id, now)
-        : new RequeryCommand(
-            this.dataSource,
-            this.processor,
-            this.gateways,
-            p.id,
-          ),
+      this.commandFor(p, now),
     );
-    for (const command of commands) {
-      try {
-        await command.execute();
-      } catch (error) {
-        // e.g. INVALID_STATE_TRANSITION: a callback resolved it meanwhile.
-        this.logger.warn(String(error));
-      }
+    for (let i = 0; i < commands.length; i += AT_ONCE) {
+      await Promise.all(
+        commands.slice(i, i + AT_ONCE).map((command) =>
+          // e.g. INVALID_STATE_TRANSITION: a callback resolved it meanwhile.
+          command.execute().catch((error) => this.logger.warn(String(error))),
+        ),
+      );
     }
     return commands.length;
   }
 
+  private commandFor(
+    p: { id: string; state: string },
+    now: Date,
+  ): ScheduledCommand {
+    switch (p.state) {
+      case 'FundsHeld':
+        return new SendCommand(this.processor, p.id);
+      case 'SentToBiller':
+        return new CallbackDeadlineCommand(this.processor, p.id, now);
+      default:
+        return new RequeryCommand(
+          this.dataSource,
+          this.processor,
+          this.gateways,
+          p.id,
+        );
+    }
+  }
+
   /**
-   * Takes the due payments and clears their next time in one transaction,
-   * so a second app instance (SKIP LOCKED) cannot run the same command.
+   * Takes the due payments and moves their next time on in one transaction,
+   * so a second app instance (SKIP LOCKED) does not run the same command.
    */
   private claimDue(now: Date): Promise<{ id: string; state: string }[]> {
     return this.dataSource.transaction(async (em) => {
       const rows: { id: string; state: string }[] = await em.query(
         `SELECT id, state FROM payments
-          WHERE next_requery_at <= $1 AND state IN ('SentToBiller', 'Unknown')
+          WHERE next_requery_at <= $1 AND state IN ('FundsHeld', 'SentToBiller', 'Unknown')
           ORDER BY next_requery_at FOR UPDATE SKIP LOCKED`,
         [now],
       );
       if (rows.length > 0) {
         await em.query(
-          `UPDATE payments SET next_requery_at = NULL WHERE id = ANY($1::uuid[])`,
-          [rows.map((r) => r.id)],
+          `UPDATE payments SET next_requery_at = $2 WHERE id = ANY($1::uuid[])`,
+          [rows.map((r) => r.id), new Date(now.getTime() + TAKEN_MS)],
         );
       }
       return rows;

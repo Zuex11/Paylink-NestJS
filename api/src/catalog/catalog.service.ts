@@ -239,7 +239,8 @@ export class CatalogService {
   }
 
   private async load(em: EntityManager, serviceId: string) {
-    const service = await em.findOne(BillerServiceEntity, {
+    // find, not findOne: with a relation, findOne runs two queries.
+    const [service] = await em.find(BillerServiceEntity, {
       where: { id: serviceId },
       relations: { biller: true },
     });

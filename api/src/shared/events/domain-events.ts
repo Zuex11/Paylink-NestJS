@@ -15,16 +15,18 @@ import { InProcessTransport } from './in-process.transport';
 import { RabbitMqTransport } from './rabbitmq.transport';
 
 /** Things that happened, saved with the change they report. */
-export type DomainEvent = (
-  | { type: 'PAYMENT_COMPLETED'; paymentId: string }
-  | { type: 'PAYMENT_FAILED'; paymentId: string }
-  | { type: 'TOP_UP'; topUpId: string }
-  | { type: 'VERIFICATION_APPROVED'; userId: string; requestId: string }
-  | { type: 'CALLBACK_CONFLICT'; paymentId: string }
-) & {
-  /** Unique per event, so a consumer can recognise a redelivery. */
-  id?: string;
-};
+export type DomainEvent =
+  /** `balance`: the customer's, right after this event (NOT-02). */
+  (
+    | { type: 'PAYMENT_COMPLETED'; paymentId: string; balance?: string }
+    | { type: 'PAYMENT_FAILED'; paymentId: string }
+    | { type: 'TOP_UP'; topUpId: string; balance?: string }
+    | { type: 'VERIFICATION_APPROVED'; userId: string; requestId: string }
+    | { type: 'CALLBACK_CONFLICT'; paymentId: string }
+  ) & {
+    /** Unique per event, so a consumer can recognise a redelivery. */
+    id?: string;
+  };
 
 export interface DomainEventListener {
   on(event: DomainEvent): void | Promise<void>;
@@ -45,6 +47,9 @@ export interface EventTransport {
 
 /** Events sent per transaction. */
 const BATCH = 50;
+/** Sent events are kept this long, to look into a problem. */
+const KEEP_DAYS = 7;
+const TIDY_EVERY_MS = 60 * 60_000;
 
 /**
  * Observer pattern: the subject. Payments, top-ups, verification and the
@@ -72,6 +77,7 @@ export class DomainEvents implements OnApplicationBootstrap, OnModuleDestroy {
   private again = false;
   private stuck = false;
   private timer?: NodeJS.Timeout;
+  private tidyTimer?: NodeJS.Timeout;
 
   constructor(
     /** Absent only in tests that build a publisher by hand. */
@@ -87,12 +93,16 @@ export class DomainEvents implements OnApplicationBootstrap, OnModuleDestroy {
     const every = Number(process.env.OUTBOX_POLL_MS ?? 1000);
     if (every > 0) {
       this.timer = setInterval(() => this.flush(), every);
+      this.tidyTimer = setInterval(() => {
+        this.tidy().catch((error) => this.logger.warn(String(error)));
+      }, TIDY_EVERY_MS);
     }
     this.flush(); // whatever the last run left behind
   }
 
   async onModuleDestroy(): Promise<void> {
     clearInterval(this.timer);
+    clearInterval(this.tidyTimer);
     await this.relayed();
     await this.transport.close();
   }
@@ -132,6 +142,14 @@ export class DomainEvents implements OnApplicationBootstrap, OnModuleDestroy {
     });
   }
 
+  /** Deletes events sent more than KEEP_DAYS ago; never one that waits. */
+  async tidy(): Promise<void> {
+    await this.dataSource?.query(
+      `DELETE FROM outbox_events WHERE published_at < now() - make_interval(days => $1)`,
+      [KEEP_DAYS],
+    );
+  }
+
   /** Waits until nothing is being sent or handled in this process (tests). */
   async idle(): Promise<void> {
     await this.relayed();
@@ -162,8 +180,9 @@ export class DomainEvents implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   /**
-   * Sends the oldest waiting events in order. Their rows are locked, and
-   * rows another instance is sending are skipped, so each is sent once.
+   * Sends the oldest waiting events. Their rows are locked, and rows another
+   * instance is sending are skipped, so each is sent once. That also means
+   * two instances can send events in a different order than they were saved.
    */
   private async relayBatch(): Promise<number> {
     let failure: Error | undefined;

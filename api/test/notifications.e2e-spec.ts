@@ -566,3 +566,54 @@ describe('NOT-05 with a broker: a redelivered event creates nothing new', () => 
     expect(sms().sent.at(-1)?.text).toBe('after the crash');
   });
 });
+
+describe('NOT-02: a late message shows the balance right after its own event', () => {
+  it('two payments and a top-up while nothing is sent -> 647.50, 295.00, 795.00', async () => {
+    const sara = await person('CUSTOMER');
+    const bus = t.app.get(DomainEvents);
+    const stopped = jest
+      .spyOn(bus, 'flush')
+      .mockImplementation(() => undefined);
+    await payElectro(sara);
+    await payElectro(sara);
+    await api()
+      .post('/top-ups/card')
+      .set(auth(sara.token))
+      .set('Idempotency-Key', 'LATE')
+      .send({ amount: '500.00', cardNumber: '4242424242424242' })
+      .expect(201);
+    expect(await notifications(sara.id)).toHaveLength(0);
+    stopped.mockRestore();
+    bus.flush();
+    await settled();
+    const texts = (await notifications(sara.id))
+      .filter((n) => n.channel === 'SMS')
+      .map((n) => /Balance: ([\d,.]+) EGP/.exec(n.message)?.[1]);
+    expect(texts.sort()).toEqual(['295.00', '647.50', '795.00']);
+  });
+
+  it("an agent pays for Sara -> the message shows Sara's balance, not the agent's", async () => {
+    const sara = await person('CUSTOMER', false, '200.00');
+    const agent = await person('AGENT');
+    await payElectro(agent, '12345678901', sara);
+    const [sms1] = (await notifications(sara.id)).filter(
+      (n) => n.channel === 'SMS',
+    );
+    expect(sms1.message).toContain('Balance: 200.00 EGP');
+  });
+
+  it('an event saved by the previous version, without a balance -> still sent, with the balance now', async () => {
+    const sara = await person('CUSTOMER');
+    const [top]: { id: string }[] = await t.ds.query(
+      `INSERT INTO top_ups (idempotency_key, sender_id, wallet_id, amount, method, status)
+       SELECT 'OLD', $1, id, 500.00, 'CARD', 'COMPLETED' FROM wallets WHERE user_account_id = $1
+       RETURNING id`,
+      [sara.id],
+    );
+    await t.app
+      .get(NotificationsService)
+      .on({ type: 'TOP_UP', topUpId: top.id });
+    const [first] = await notifications(sara.id);
+    expect(first.message).toContain('Balance: 1,000.00 EGP');
+  });
+});

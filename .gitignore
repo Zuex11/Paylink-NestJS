@@ -44,3 +44,4 @@ Thumbs.db
 
 # Embedded Postgres data for integration tests
 .pg-test/
+nfr-results.md

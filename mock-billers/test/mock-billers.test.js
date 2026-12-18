@@ -227,3 +227,40 @@ test('ECV2-01/02: settlement CSV is client_ref,amount_piasters,date in Cairo day
   assert.ok(!r.text.includes('PL-E2'), 'a declined payment is not in the file');
   assert.equal((await fetch(`${base}/electroco/v2/settlement?date=${day}`)).status, 401);
 });
+
+// ---- Taking one biller down (NFR-3) ----
+
+const control = (biller, state) =>
+  fetch(`${base}/control/${biller}`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ state }),
+  });
+
+test('NFR-3: AquaCo down -> it cannot be reached; ElectroCo still answers; up again -> it answers', async () => {
+  assert.equal((await control('aquaco', 'down')).status, 200);
+  await assert.rejects(xml('/aquaco/inquiry', '<InquiryRequest><Account>20001</Account></InquiryRequest>'));
+  assert.equal((await ec('/electroco/v2/bills/12345678901')).status, 200);
+  await control('aquaco', 'up');
+  const inq = await xml('/aquaco/inquiry', '<InquiryRequest><Account>20001</Account></InquiryRequest>');
+  assert.equal(tag(inq.text, 'AmountDue'), '120.00');
+});
+
+test('NFR-3: AquaCo takes no payments -> inquiry works, a payment gets no answer and was never received', async () => {
+  await control('aquaco', 'no-payments');
+  const inq = await xml('/aquaco/inquiry', '<InquiryRequest><Account>20001</Account></InquiryRequest>');
+  assert.equal(tag(inq.text, 'Result'), 'OK');
+  const pay = '<PaymentRequest><Reference>PL-DOWN</Reference><Account>20001</Account><Amount>120.00</Amount></PaymentRequest>';
+  const answer = await Promise.race([
+    fetch(`${base}/aquaco/pay`, { method: 'POST', body: pay, signal: AbortSignal.timeout(300) }).then(() => 'answered', () => 'silent'),
+  ]);
+  assert.equal(answer, 'silent');
+  await control('aquaco', 'up');
+  const status = await xml('/aquaco/status', '<StatusRequest><Reference>PL-DOWN</Reference></StatusRequest>');
+  assert.equal(tag(status.text, 'Status'), 'NOT_FOUND');
+});
+
+test('control: an unknown biller or state is refused', async () => {
+  assert.equal((await control('nobody', 'down')).status, 404);
+  assert.equal((await control('aquaco', 'sideways')).status, 400);
+});

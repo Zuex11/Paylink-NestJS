@@ -2,7 +2,7 @@
 
 For the architecture chosen in ADR 0001 to 0003 (modular monolith, direct calls for money and events for side effects, one PostgreSQL database). Targets come from NFR-2, NFR-3 and NFR-4 in `docs/requirements.md`.
 
-**Honesty note:** NFR-4 is measured (the ElectroCo v2 diff). NFR-2 (load) and NFR-3 (one biller down) have **not been measured yet**; below is the reasoning from the design and what would be measured. No numbers are claimed that we did not get.
+**What is measured:** NFR-3 (one biller down) and NFR-4 (the ElectroCo v2 diff) pass. NFR-2 (load) was run for the full minute on a busy development laptop: every payment succeeded, but the answers were slow (see below). It is not measured on the deployment laptop yet. `scripts/test-nfr.sh` runs both tests on a stack of its own; CI runs NFR-3 in full and a small load on every push. No numbers are claimed that we did not get.
 
 ## Performance (NFR-2: 100 payments per second for 1 minute, 0 server errors)
 
@@ -15,10 +15,26 @@ For the architecture chosen in ADR 0001 to 0003 (modular monolith, direct calls 
 
 **What limits it**
 - Payments from the **same wallet** are serialized by its row lock (`SELECT ... FOR UPDATE`), and each one sums that wallet's ledger. That is the price of NFR-1. It matters for an agent with many payments, less for customers.
-- One API process and one database connection pool. The first bottleneck under load is expected to be the pool during the hold transaction. Saving the event (ADR 0002) adds one insert to the completion transaction.
+- CPU. One payment takes about 60 database queries, and building and reading them in Node costs more than PostgreSQL needs to run them.
+- The request rate limit is counted by each worker, so with 4 workers one client gets up to 4 times `RATE_LIMIT`.
 - The AquaCo mock answers in 2 to 4 s, so at 100 per second about 300 AquaCo requests are in flight at once.
 
-**How to measure:** a k6 script against `docker compose up`: 100 requests per second for 60 s, split equally over ElectroCo, AquaCo and TopUpNet, then a query that every payment is in a valid state (E2).
+**What the load test found.** We expected the database connections to be the first bottleneck. Measuring showed something else: PostgreSQL was mostly idle, and the single Node process used one CPU core completely. At 100 payments per second a queue grew, and answers took 13 s and more. Two changes followed:
+- `API_WORKERS` runs several copies of the API behind one port (4 in Docker). This was possible without other changes, because money is guarded by row locks, and the schedulers and the outbox skip rows another copy has taken.
+- The payment path went from 81 queries to 62, by not loading the same biller again and not reading a row before each update.
+
+| 100 payments per second for 15 s, development laptop, other programs running | One process, 81 queries | 4 workers, 62 queries |
+|---|---|---|
+| Accepted / server errors | 1,500 / 0 | 1,500 / 0 |
+| ElectroCo answers, median | 13.0 s | 0.9 s |
+| ElectroCo answers, 95% within | 18.5 s | 2.0 s |
+| All answered after | 36.9 s | 22.6 s |
+
+In both runs every payment ended `Completed` and the money added up to the last piaster.
+
+**The full minute** (4 workers, same laptop, while another program used more than a third of its CPU): 6,000 payments sent at 100 per second, 6,000 accepted, 0 server errors, all `Completed`, no negative balance, nothing left on hold. That is what NFR-2 asks for (E2). But the API did not keep up comfortably: the median ElectroCo answer took 4.9 s, and the last answer came 10 s after the last request. Our test is stricter than NFR-2: it also wants 95% of the ElectroCo answers within 2 s, so that a growing queue cannot pass, and by that rule this run **fails**. The load generator, the mock billers and the database shared the same CPU.
+
+**How it is measured:** `scripts/test-nfr.sh` sends requests at fixed times, whether the API keeps up or not, split equally over ElectroCo, AquaCo and TopUpNet. Then it checks the database: payments equal accepted requests, all states final, no negative balance, nothing on hold, and customers + bills + fees equal the money put in (E2). It is a small Node script instead of k6, so it needs nothing but Docker.
 
 ## Availability (NFR-3: one biller down, the others unaffected)
 
@@ -32,11 +48,22 @@ For the architecture chosen in ADR 0001 to 0003 (modular monolith, direct calls 
 - Compose restarts a container that stops (`restart: unless-stopped`).
 
 **What limits it**
-- The monolith is a single point of failure: if the API process crashes, every module is down together (ADR 0001). Docker restarts it, and requests fail until it is back. Docker does not restart a container that runs but is unhealthy.
+- The API container is a single point of failure: every module is down with it (ADR 0001). A worker that crashes is replaced while the others keep answering; only the requests it was handling fail, and trying again works. Docker restarts the container if it stops. Docker does not restart a container that runs but is unhealthy.
+- A payment that is interrupted when the API stops is picked up again: one that was never sent is sent a minute later, one that was sent becomes `Unknown` and is re-queried, never sent twice. Until then its money is on hold.
 - Settlement files are not fetched automatically: support starts the comparison for a biller and a day (US-47).
 - PostgreSQL is a single instance; it is the system's real single point of failure.
 
-**How to measure:** stop the AquaCo container, send 50 ElectroCo and 50 TopUpNet payments, check 100% complete within 2 s each, and that AquaCo payments are `Unknown` with money held (E3).
+**Measured** (`nfr-resilience.mjs`, development laptop, 2 workers; ElectroCo gets 10 payments per second, all while AquaCo's are still waiting):
+
+| AquaCo | ElectroCo, 50 payments | AquaCo |
+|---|---|---|
+| takes no payments | 50 of 50 `Completed`, slowest 83 ms | 10 of 10 `Unknown`, 1,225.00 EGP on hold |
+| down completely | 50 of 50 `Completed`, slowest 58 ms | the inquiry answers `BILLER_TIMEOUT`, no payment is created |
+| back | | the re-query returned the money of all 10; none was lost |
+
+The first version sent all 50 ElectroCo payments in the same instant. On CI's 2-core machine the slowest then took 2.5 s, which showed the size of the machine and not a dependency between billers, so they are now spread over 5 s. The 2-second limit did not change.
+
+Preparing this test found two bugs, now fixed: an unreachable biller gave a server error instead of the message of US-21, and a payment interrupted by a stop of the API was never picked up again.
 
 ## Modifiability (NFR-4: a biller change touches only Biller Integration and configuration)
 

@@ -200,3 +200,25 @@ describe('the event and the money are saved together', () => {
     }
   });
 });
+
+describe('old events are deleted', () => {
+  it('sent more than 7 days ago -> deleted; sent later, or still waiting -> kept', async () => {
+    const add = (name: string, saved: string, sent: string | null) =>
+      ds.query(
+        `INSERT INTO outbox_events (id, type, payload, created_at, published_at)
+         VALUES (gen_random_uuid(), $1, '{}', now() - $2::interval, now() - $3::interval)`,
+        [name, saved, sent],
+      );
+    await add('sent 8 days ago', '8 days', '8 days');
+    await add('sent 6 days ago', '8 days', '6 days');
+    await add('waiting for 30 days', '30 days', null);
+    await bus(new Broker()).tidy();
+    const left: { type: string }[] = await ds.query(
+      `SELECT type FROM outbox_events ORDER BY type`,
+    );
+    expect(left.map((r) => r.type)).toEqual([
+      'sent 6 days ago',
+      'waiting for 30 days',
+    ]);
+  });
+});

@@ -3,6 +3,8 @@ import { DataSource } from 'typeorm';
 import { UserAccountEntity } from '../accounts/entities/user-account.entity';
 import { BillerGatewayFactory } from '../billers/biller-gateway.factory';
 import { CatalogService } from '../catalog/catalog.service';
+import { BillerServiceEntity } from '../catalog/entities/biller-service.entity';
+import { BillerEntity } from '../catalog/entities/biller.entity';
 import { FeesService } from '../fees/fees.service';
 import { BusinessSettingsEntity } from '../settings/entities/business-settings.entity';
 import { displayAmount } from '../shared/money/display';
@@ -45,6 +47,14 @@ export class CheckoutService {
       req.billerServiceId,
       req.inputValues,
     );
+    return this.bill(service, biller, req);
+  }
+
+  private async bill(
+    service: BillerServiceEntity,
+    biller: BillerEntity,
+    req: { inputValues: Record<string, string>; amount?: Money },
+  ): Promise<Bill> {
     let amount: Money;
     if (service.amountSource === 'BILL_INQUIRY') {
       const gateway = this.gateways.create(
@@ -113,14 +123,13 @@ export class CheckoutService {
       return create();
     }
 
-    const { service } = await this.catalog.serviceForPayment(
+    const { service, biller } = await this.catalog.serviceForPayment(
       this.dataSource.manager,
       req.billerServiceId,
       req.inputValues,
     );
     if (service.amountSource === 'BILL_INQUIRY') {
-      const bill = await this.inquire({
-        billerServiceId: req.billerServiceId,
+      const bill = await this.bill(service, biller, {
         inputValues: req.inputValues,
       });
       if (req.billAmount && !req.billAmount.equals(bill.amount)) {
@@ -139,11 +148,7 @@ export class CheckoutService {
         );
       }
     } else {
-      await this.inquire({
-        billerServiceId: req.billerServiceId,
-        inputValues: req.inputValues,
-        amount: req.amount,
-      });
+      await this.bill(service, biller, req);
     }
 
     const payment = await create();

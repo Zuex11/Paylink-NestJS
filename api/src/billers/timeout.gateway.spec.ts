@@ -73,3 +73,26 @@ it.each(adapters)(
     expect(open.size).toBe(1);
   },
 );
+
+it.each(adapters.slice(0, 2))(
+  '%s: the biller cannot be reached at all -> BILLER_TIMEOUT with the US-21 message, not a server error',
+  async (_name, make) => {
+    const gateway = make();
+    server.closeAllConnections();
+    await new Promise((r) => server.close(r)); // connection refused
+    await expect(
+      new TimeoutGateway(gateway, 1000).inquire('1'),
+    ).rejects.toThrow(
+      'BILLER_TIMEOUT: The biller is not responding. Please try again later.',
+    );
+  },
+);
+
+it('an answer with its own code is passed on as it is', async () => {
+  const inner = {
+    inquire: () => Promise.reject(new Error('BILL_NOT_FOUND: no bill')),
+  } as unknown as BillerGateway;
+  await expect(new TimeoutGateway(inner, 1000).inquire('1')).rejects.toThrow(
+    'BILL_NOT_FOUND: no bill',
+  );
+});

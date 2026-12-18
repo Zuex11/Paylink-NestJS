@@ -5,6 +5,7 @@
 // way to run PayLink is docker compose (README); this has no RabbitMQ, so
 // events stay inside the process.
 import EmbeddedPostgres from 'embedded-postgres';
+import { rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,8 +16,12 @@ const port = process.env.PORT ?? '3000';
 const PG_PORT = 54351;
 const BILLERS_PORT = 54420;
 
+// Left behind when the last run was closed without Ctrl+C.
+const databaseDir = join(here, '..', '.pg-test', 'local');
+rmSync(databaseDir, { recursive: true, force: true });
+
 const pg = new EmbeddedPostgres({
-  databaseDir: join(here, '..', '.pg-test', 'local'),
+  databaseDir,
   user: 'paylink',
   password: 'paylink',
   port: PG_PORT,

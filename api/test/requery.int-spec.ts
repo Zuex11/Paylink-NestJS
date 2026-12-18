@@ -265,3 +265,69 @@ describe('CB-06: the TopUpNet callback wait (30 minutes)', () => {
     }
   });
 });
+
+describe('the API stops in the middle of a payment: the money is not stuck', () => {
+  const pay = async () => {
+    const who = await sara();
+    const payment = await payments.create({
+      idempotencyKey: `STOP-${phone}`,
+      senderId: who.id,
+      customerId: who.id,
+      billerServiceId: electroCo,
+      inputValues: { meter: '12345678901' },
+      amount: m('350.00'),
+    });
+    return { payment, wallet: who.wallet };
+  };
+
+  it('stopped before the payment was sent -> sent a minute later, Completed, paid once', async () => {
+    const { payment, wallet } = await pay(); // FundsHeld, then nothing
+    await scheduler.runDue(new Date(Date.now() + 30_000));
+    expect((await reload(payment.id)).state).toBe('FundsHeld');
+    await scheduler.runDue(new Date(Date.now() + 2 * MIN));
+    expect((await reload(payment.id)).state).toBe('Completed');
+    expect([await available(wallet), await held(wallet)]).toEqual([
+      '647.50',
+      '0.00',
+    ]);
+  });
+
+  it('stopped while waiting for the answer -> Unknown, then the re-query decides (never sent again)', async () => {
+    const { payment, wallet } = await pay();
+    let sends = 0;
+    const silent = {
+      create: () => ({
+        pay: () => {
+          sends += 1;
+          return new Promise(() => undefined); // the API "stops" here
+        },
+      }),
+    } as unknown as BillerGatewayFactory;
+    void new PaymentProcessor(ds, wallets, new FeesService(ds), silent).process(
+      payment.id,
+    );
+    while (sends === 0) await new Promise((r) => setTimeout(r, 10));
+    expect((await reload(payment.id)).state).toBe('SentToBiller');
+
+    const later = Date.now() + 5 * MIN;
+    await scheduler.runDue(new Date(later));
+    expect((await reload(payment.id)).state).toBe('Unknown');
+    expect(await held(wallet)).toBe('352.50');
+    // The biller never received it, so the first re-query returns the money.
+    await scheduler.runDue(new Date(later + MIN));
+    expect((await reload(payment.id)).state).toBe('Refunded');
+    expect(await available(wallet)).toBe('1000.00');
+  });
+
+  it('stopped after taking a due re-query -> it comes due again', async () => {
+    const t0 = new Date('2026-12-11T08:00:00Z');
+    const { payment } = await unknownPayment('paid', t0);
+    const due = new Date(t0.getTime() + MIN);
+    const taken = await scheduler['claimDue'](due); // and the API "stops"
+    expect(taken.map((p) => p.id)).toContain(payment.id);
+    await scheduler.runDue(new Date(due.getTime() + MIN)); // not twice at once
+    expect((await reload(payment.id)).state).toBe('Unknown');
+    await scheduler.runDue(new Date(due.getTime() + 15 * MIN));
+    expect((await reload(payment.id)).state).toBe('Completed');
+  });
+});

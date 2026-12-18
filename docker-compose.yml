@@ -63,6 +63,11 @@ services:
       # Decision B3: the first admin, created at start-up if no admin exists.
       INITIAL_ADMIN_PHONE: ${INITIAL_ADMIN_PHONE:-01000000001}
       INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:-local-dev-only-admin}
+      # Copies of the API behind port 3000, one per CPU core to use (NFR-2).
+      API_WORKERS: ${API_WORKERS:-4}
+      # Requests per minute from one client before it gets HTTP 429, counted
+      # by each worker.
+      RATE_LIMIT: ${RATE_LIMIT:-100}
       PUBLIC_URL: http://api:3000
       RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
     ports:

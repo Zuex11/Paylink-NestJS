@@ -172,7 +172,12 @@ export class TopUpsService {
         const { topUp, fresh } = await work(em, key, at ?? new Date());
         // Only a new completed top-up is an event (NOT-01, NOT-05).
         if (fresh) {
-          await this.events.record(em, { type: 'TOP_UP', topUpId: topUp.id });
+          const { available } = await this.wallets.balance(topUp.walletId, em);
+          await this.events.record(em, {
+            type: 'TOP_UP',
+            topUpId: topUp.id,
+            balance: available.toString(),
+          });
         }
         return topUp;
       })
