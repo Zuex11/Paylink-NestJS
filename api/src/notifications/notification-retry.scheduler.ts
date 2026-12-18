@@ -7,13 +7,18 @@ import {
 import { DataSource } from 'typeorm';
 import { UserAccountEntity } from '../accounts/entities/user-account.entity';
 import { NotificationEntity } from './entities/notification.entity';
-import { NotificationsService } from './notifications.service';
+import {
+  FIRST_TRY_MS,
+  firstFailure,
+  NotificationsService,
+} from './notifications.service';
 
 /**
  * NOT-04: retries a failed channel at the notification's own times after
  * its first failure (30 s, 5 min, 15 min when it was created). A success
  * marks it DELIVERED; after the last failed retry it is UNDELIVERED, with
- * no 4th try. Polls every NOTIFY_POLL_MS (default 10 s; 0 = off, as in the
+ * no 4th try. It also makes the first try of a notification that a crash
+ * left unsent. Polls every NOTIFY_POLL_MS (default 10 s; 0 = off, as in the
  * tests, which call runDue with their own clock).
  */
 @Injectable()
@@ -61,8 +66,16 @@ export class NotificationRetryScheduler
         to,
         n.message ?? '',
       );
-      const attempts = n.attempts + 1;
       const delays = n.retryDelaysSeconds ?? [];
+      if (!delivered && !n.firstFailedAt) {
+        await this.dataSource.manager.update(
+          NotificationEntity,
+          n.id,
+          firstFailure(now, delays),
+        );
+        continue;
+      }
+      const attempts = n.firstFailedAt ? n.attempts + 1 : n.attempts;
       await this.dataSource.manager.update(NotificationEntity, n.id, {
         attempts,
         status: delivered
@@ -79,7 +92,10 @@ export class NotificationRetryScheduler
     return due.length;
   }
 
-  /** Takes the due retries and clears their time, so none runs twice. */
+  /**
+   * Takes the due tries and moves their time on, so none runs twice. If
+   * this process dies before the result is saved, they come due again.
+   */
   private claimDue(now: Date): Promise<NotificationEntity[]> {
     return this.dataSource.transaction(async (em) => {
       const rows: { id: string }[] = await em.query(
@@ -93,8 +109,8 @@ export class NotificationRetryScheduler
       const ids = rows.map((r) => r.id);
       const due = await em.findByIds(NotificationEntity, ids);
       await em.query(
-        `UPDATE notifications SET next_retry_at = NULL WHERE id = ANY($1::uuid[])`,
-        [ids],
+        `UPDATE notifications SET next_retry_at = $2 WHERE id = ANY($1::uuid[])`,
+        [ids, new Date(now.getTime() + FIRST_TRY_MS)],
       );
       return due;
     });

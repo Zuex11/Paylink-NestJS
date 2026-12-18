@@ -19,6 +19,17 @@ import { MockEmailProvider, MockPushProvider } from './providers';
 
 type Channel = 'SMS' | 'PUSH' | 'EMAIL';
 
+/** A first try not done by then is the retry scheduler's (a crash). */
+export const FIRST_TRY_MS = 60_000;
+
+/** NOT-04: the retries are counted from the first failed attempt. */
+export function firstFailure(at: Date, delaysSeconds: number[]) {
+  return {
+    firstFailedAt: at,
+    nextRetryAt: new Date(at.getTime() + delaysSeconds[0] * 1000),
+  };
+}
+
 /**
  * Notifications (NOT-01 to NOT-05), an observer of DomainEvents. Each
  * event creates one notification per channel for the CUSTOMER (never the
@@ -84,18 +95,6 @@ export class NotificationsService implements DomainEventListener, OnModuleInit {
       return;
     }
     const { user, input, reference } = found;
-    // NOT-05: a redelivered event (the broker delivers "at least once")
-    // must not create a second set.
-    if (
-      reference &&
-      (await this.dataSource.manager.existsBy(NotificationEntity, {
-        event: input.event,
-        reference,
-      }))
-    ) {
-      this.logger.log(`already notified: ${input.event} ${reference}`);
-      return;
-    }
     const settings = await this.dataSource.manager.findOneByOrFail(
       BusinessSettingsEntity,
       { id: 1 },
@@ -106,36 +105,47 @@ export class NotificationsService implements DomainEventListener, OnModuleInit {
       ['PUSH', user.id],
       ...(user.email ? [['EMAIL', user.email] as [Channel, string]] : []),
     ];
-    await Promise.all(
-      channels.map(async ([channel, to]) => {
-        const row = await this.dataSource.manager.save(NotificationEntity, {
+    // NOT-05: all channels are saved in one statement, and the unique
+    // index ignores what an earlier delivery of this event already saved.
+    // The first try is due in FIRST_TRY_MS: if this process dies before it
+    // sends, the retry scheduler does.
+    const now = new Date();
+    const inserted = await this.dataSource.manager
+      .createQueryBuilder()
+      .insert()
+      .into(NotificationEntity)
+      .values(
+        channels.map(([channel]) => ({
           userAccountId: user.id,
-          event:
-            input.event === 'PAYMENT_COMPLETED'
-              ? 'PAYMENT_COMPLETED'
-              : input.event,
+          event: input.event,
           channel,
-          status: 'PENDING',
+          status: 'PENDING' as const,
           attempts: 0,
-          nextRetryAt: null,
+          nextRetryAt: new Date(now.getTime() + FIRST_TRY_MS),
           message: text,
           reference,
           retryDelaysSeconds: settings.notificationRetryDelaysSeconds,
           firstFailedAt: null,
-        });
-        if (await this.deliver(channel, to, text)) {
-          await this.dataSource.manager.update(NotificationEntity, row.id, {
-            status: 'DELIVERED',
-          });
-        } else {
-          const now = new Date();
-          await this.dataSource.manager.update(NotificationEntity, row.id, {
-            firstFailedAt: now,
-            nextRetryAt: new Date(
-              now.getTime() + settings.notificationRetryDelaysSeconds[0] * 1000,
-            ),
-          });
-        }
+        })),
+      )
+      .orIgnore()
+      .returning(['id', 'channel'])
+      .execute();
+    const rows = inserted.raw as { id: string; channel: Channel }[];
+    if (rows.length === 0) {
+      this.logger.log(`already notified: ${input.event} ${reference}`);
+    }
+    await Promise.all(
+      rows.map(async ({ id, channel }) => {
+        const to = channels.find(([c]) => c === channel)![1];
+        const delivered = await this.deliver(channel, to, text);
+        await this.dataSource.manager.update(
+          NotificationEntity,
+          id,
+          delivered
+            ? { status: 'DELIVERED', nextRetryAt: null }
+            : firstFailure(new Date(), settings.notificationRetryDelaysSeconds),
+        );
       }),
     );
   }
@@ -144,7 +154,7 @@ export class NotificationsService implements DomainEventListener, OnModuleInit {
   private async describe(event: DomainEvent): Promise<{
     user: UserAccountEntity;
     input: MessageInput;
-    reference: string | null;
+    reference: string;
   } | null> {
     const em = this.dataSource.manager;
     if (event.type === 'PAYMENT_COMPLETED' || event.type === 'PAYMENT_FAILED') {
