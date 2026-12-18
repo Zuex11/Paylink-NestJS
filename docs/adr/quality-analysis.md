@@ -2,7 +2,7 @@
 
 For the architecture chosen in ADR 0001 to 0003 (modular monolith, direct calls for money and events for side effects, one PostgreSQL database). Targets come from NFR-2, NFR-3 and NFR-4 in `docs/requirements.md`.
 
-**What is measured:** NFR-3 (one biller down) and NFR-4 (the ElectroCo v2 diff) pass. NFR-2 (load) was run for the full minute on a busy development laptop: every payment succeeded, but the answers were slow (see below). It is not measured on the deployment laptop yet. `scripts/test-nfr.sh` runs both tests on a stack of its own; CI runs NFR-3 in full and a small load on every push. No numbers are claimed that we did not get.
+**What is measured:** NFR-2 (load), NFR-3 (one biller down) and NFR-4 (the ElectroCo v2 diff) pass. NFR-2 and NFR-3 were measured on the deployment laptop. An earlier load test on a busy development laptop completed every payment, but the answers were slow (see below). `scripts/test-nfr.sh` runs both tests on a stack of its own; CI runs NFR-3 in full and a small load on every push. No numbers are claimed that we did not get.
 
 ## Performance (NFR-2: 100 payments per second for 1 minute, 0 server errors)
 
@@ -32,7 +32,20 @@ For the architecture chosen in ADR 0001 to 0003 (modular monolith, direct calls 
 
 In both runs every payment ended `Completed` and the money added up to the last piaster.
 
-**The full minute** (4 workers, same laptop, while another program used more than a third of its CPU): 6,000 payments sent at 100 per second, 6,000 accepted, 0 server errors, all `Completed`, no negative balance, nothing left on hold. That is what NFR-2 asks for (E2). But the API did not keep up comfortably: the median ElectroCo answer took 4.9 s, and the last answer came 10 s after the last request. Our test is stricter than NFR-2: it also wants 95% of the ElectroCo answers within 2 s, so that a growing queue cannot pass, and by that rule this run **fails**. The load generator, the mock billers and the database shared the same CPU.
+**The full minute, development laptop** (4 workers, while another program used more than a third of its CPU): 6,000 payments sent at 100 per second, 6,000 accepted, 0 server errors, all `Completed`, no negative balance, nothing left on hold. That is what NFR-2 asks for (E2). But the API did not keep up comfortably: the median ElectroCo answer took 4.9 s, and the last answer came 10 s after the last request. Our test is stricter than NFR-2: it also wants 95% of the ElectroCo answers within 2 s, so that a growing queue cannot pass, and by that rule this run **fails**. The load generator, the mock billers and the database shared the same CPU.
+
+**The full minute, deployment laptop** (2026-12-18, commit `2b77dee`, Linux, 12 CPU threads, 4 workers, almost nothing else running): this run **passes**, also by our stricter rule.
+
+| 100 payments per second for 60 s | Deployment laptop |
+|---|---|
+| Sent / accepted / server errors | 6,000 / 6,000 / 0 |
+| ElectroCo answers | median 25 ms, 95% within 46 ms, slowest 205 ms |
+| TopUpNet answers | median 18 ms, 95% within 34 ms, slowest 203 ms |
+| AquaCo answers | median 6.0 s, 95% within 7.4 s, slowest 7.9 s |
+| All answered after | 67.7 s |
+| States afterwards | 6,000 `Completed` |
+
+The money added up, with nothing left on hold. The AquaCo mock is slow on purpose, and the other billers' payments did not wait for it. The load generator, the mock billers and the database shared this CPU too. The two runs differ in the operating system and in what else was running, so they do not show which of the two made the first one slow.
 
 **How it is measured:** `scripts/test-nfr.sh` sends requests at fixed times, whether the API keeps up or not, split equally over ElectroCo, AquaCo and TopUpNet. Then it checks the database: payments equal accepted requests, all states final, no negative balance, nothing on hold, and customers + bills + fees equal the money put in (E2). It is a small Node script instead of k6, so it needs nothing but Docker.
 
@@ -60,6 +73,8 @@ In both runs every payment ended `Completed` and the money added up to the last 
 | takes no payments | 50 of 50 `Completed`, slowest 83 ms | 10 of 10 `Unknown`, 1,225.00 EGP on hold |
 | down completely | 50 of 50 `Completed`, slowest 58 ms | the inquiry answers `BILLER_TIMEOUT`, no payment is created |
 | back | | the re-query returned the money of all 10; none was lost |
+
+On the deployment laptop (2026-12-18, commit `2b77dee`) the result was the same: 50 of 50 `Completed` in both cases, slowest 91 ms and 62 ms, and the money of all 10 AquaCo payments was returned.
 
 The first version sent all 50 ElectroCo payments in the same instant. On CI's 2-core machine the slowest then took 2.5 s, which showed the size of the machine and not a dependency between billers, so they are now spread over 5 s. The 2-second limit did not change.
 
