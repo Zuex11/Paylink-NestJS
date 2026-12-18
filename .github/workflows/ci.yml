@@ -103,6 +103,9 @@ jobs:
           done
           echo "Health check failed"; docker compose logs; exit 1
 
+      - name: The web page is in the image
+        run: curl -fs http://localhost:3000/ | grep -q '<title>PayLink</title>'
+
       - name: Stop the stack
         if: always()
         run: docker compose down -v

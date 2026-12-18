@@ -20,6 +20,8 @@ ENV NODE_ENV=production
 COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
+# The simple web page, served by the API
+COPY --from=build /app/public ./public
 
 # Don't run as root inside the container
 USER node
