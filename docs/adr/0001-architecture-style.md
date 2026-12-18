@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Proposed (to be accepted by Yomna Abbas, architecture lead in Phase 2) |
+| **Status** | Accepted by Yomna Abbas, architecture lead in Phase 2, on 2026-12-18 |
 | **Date** | 2026-12-18 |
 | **Related** | ADR 0002 (communication), ADR 0003 (data ownership), NFR-1, NFR-4, `quality-analysis.md` |
 
