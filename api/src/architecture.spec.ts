@@ -138,3 +138,16 @@ it("a module reads another module's tables only where ADR 0003 lists it", () => 
   );
   expect(actual).toEqual(allowed);
 });
+
+it('hard case 8, NFR-4: no other module knows a concrete biller adapter', () => {
+  // The exception: TopUpNet answers by callback, and its endpoint belongs to
+  // Payments. A new biller that answers by callback needs an endpoint too.
+  const EXCEPTIONS = ['payments/topupnet-callbacks.ts'];
+  const knows = files
+    .filter((f) =>
+      /from '[^']*billers\/(?!biller-gateway|billers\.module)/.test(read(f)),
+    )
+    .map((f) => relative(root, f).split(sep).join('/'))
+    .filter((f) => !f.startsWith('billers/'));
+  expect(knows).toEqual(EXCEPTIONS);
+});
