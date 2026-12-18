@@ -1,4 +1,5 @@
 import { ChildProcess, spawn } from 'node:child_process';
+import { get } from 'node:http';
 import { join } from 'node:path';
 import { Client } from 'pg';
 
@@ -50,10 +51,20 @@ async function until(check: () => boolean | Promise<boolean>, what: string) {
   }
   throw new Error(`timed out: ${what}\n${log}`);
 }
+/** On a new connection each time: an old one may belong to a dead worker. */
 const healthy = () =>
-  fetch(`http://localhost:${PORT}/health`)
-    .then((r) => r.ok)
-    .catch(() => false);
+  new Promise<boolean>((resolve) => {
+    get(
+      `http://localhost:${PORT}/health`,
+      { agent: false, timeout: 5000 },
+      (res) => {
+        res.resume();
+        resolve(res.statusCode === 200);
+      },
+    )
+      .on('timeout', () => resolve(false))
+      .on('error', () => resolve(false));
+  });
 
 afterEach(async () => {
   if (api.exitCode === null) {
@@ -79,11 +90,14 @@ it('3 workers on one port and one empty database: migrated once, one admin, all 
   expect(admins.rowCount).toBe(1);
   await db.end();
 
-  // One worker dies: the others keep answering, and it is replaced.
-  process.kill(Number(listening()[0][1]), 'SIGKILL');
+  // One worker dies. The requests it was handling die with it; from the
+  // moment the main process notices, every new one must be answered.
+  const pid = listening()[0][1];
+  process.kill(Number(pid), 'SIGKILL');
+  await until(() => log.includes(`worker ${pid} ended`), 'the death noticed');
+  expect(listening()).toHaveLength(3); // its replacement is not up yet
   for (let i = 0; i < 20; i += 1) {
     expect(await healthy()).toBe(true);
-    await new Promise((r) => setTimeout(r, 25));
   }
   await until(() => listening().length === 4, 'a new worker');
 });

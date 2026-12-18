@@ -46,7 +46,7 @@ In both runs every payment ended `Completed` and the money added up to the last 
 - Compose restarts a container that stops (`restart: unless-stopped`).
 
 **What limits it**
-- The API container is a single point of failure: every module is down with it (ADR 0001). A worker that crashes is replaced while the others keep answering, and Docker restarts the container if it stops. Docker does not restart a container that runs but is unhealthy.
+- The API container is a single point of failure: every module is down with it (ADR 0001). A worker that crashes is replaced while the others keep answering; only the requests it was handling fail, and trying again works. Docker restarts the container if it stops. Docker does not restart a container that runs but is unhealthy.
 - A payment that is interrupted when the API stops is picked up again: one that was never sent is sent a minute later, one that was sent becomes `Unknown` and is re-queried, never sent twice. Until then its money is on hold.
 - Settlement files are not fetched automatically: support starts the comparison for a biller and a day (US-47).
 - PostgreSQL is a single instance; it is the system's real single point of failure.
