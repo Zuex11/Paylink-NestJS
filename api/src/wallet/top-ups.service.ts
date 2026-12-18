@@ -12,8 +12,8 @@ import { WalletService } from './wallet.service';
 
 /** IDEM-07: a key is remembered for 24 hours. */
 const KEY_WINDOW_MS = 24 * 60 * 60 * 1000;
-/** The simulated card service declines this test card (US-06). */
-const DECLINED_CARD = '4000000000000002';
+/** The simulated card service declines cards ending in this (US-06, D2). */
+const DECLINED_SUFFIX = '0000';
 
 /**
  * Card top-ups (US-05, US-06) and agent cash top-ups (US-07, US-08), with
@@ -58,7 +58,7 @@ export class TopUpsService {
           return { topUp: previous, fresh: false };
         }
         await this.checkLimits(em, input.amount);
-        const declined = input.cardNumber === DECLINED_CARD;
+        const declined = input.cardNumber.endsWith(DECLINED_SUFFIX);
         const topUp = await em.save(TopUpEntity, {
           idempotencyKey: key,
           senderId: customer.id,
@@ -169,13 +169,15 @@ export class TopUpsService {
           `SELECT id FROM user_accounts WHERE id = $1 FOR UPDATE`,
           [senderId],
         );
-        return work(em, key, at ?? new Date());
-      })
-      .then(({ topUp, fresh }) => {
-        // A new completed top-up, after the commit (NOT-01, NOT-05).
+        const { topUp, fresh } = await work(em, key, at ?? new Date());
+        // Only a new completed top-up is an event (NOT-01, NOT-05).
         if (fresh) {
-          this.events.publish({ type: 'TOP_UP', topUpId: topUp.id });
+          await this.events.record(em, { type: 'TOP_UP', topUpId: topUp.id });
         }
+        return topUp;
+      })
+      .then((topUp) => {
+        this.events.flush(); // after the commit (NOT-03)
         return topUp;
       });
   }

@@ -39,8 +39,21 @@ jobs:
       - name: Build
         run: npm run build
 
-      - name: Unit tests with coverage
+      # NFR-6: coverage on domain logic only (domain folders, fraud rules,
+      # Money); the step fails below 70% (coverageThreshold in package.json).
+      - name: Unit tests with coverage (fails below 70% on domain logic)
         run: npm run test:cov
+
+      - name: Coverage in the run summary
+        if: always()
+        run: |
+          node -e '
+            const t = require("./coverage/coverage-summary.json").total;
+            const row = (k) => `| ${k} | ${t[k].pct}% | ${t[k].covered} / ${t[k].total} |`;
+            console.log(["### Domain logic coverage (NFR-6, threshold 70%)", "",
+              "| Metric | Covered | Count |", "|---|---|---|",
+              ...["lines", "statements", "branches", "functions"].map(row)].join("\n"));
+          ' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Integration tests (real Postgres, real RabbitMQ, mock billers)
         run: npm run test:int

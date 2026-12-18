@@ -7,7 +7,10 @@ import {
   SupportAccountsController,
   VerificationController,
 } from './accounts.controller';
+import { WalletModule } from '../wallet/wallet.module';
+import { AccountAccess } from './account-access';
 import { AccountsService } from './accounts.service';
+import { InitialAdmin } from './initial-admin';
 import { MockSmsProvider } from './sms.provider';
 
 /**
@@ -17,6 +20,7 @@ import { MockSmsProvider } from './sms.provider';
  */
 @Module({
   imports: [
+    WalletModule,
     JwtModule.register({
       global: true,
       secret: process.env.JWT_SECRET ?? 'local-dev-only-not-a-real-secret',
@@ -29,10 +33,12 @@ import { MockSmsProvider } from './sms.provider';
     SupportAccountsController,
   ],
   providers: [
+    AccountAccess,
     AccountsService,
+    InitialAdmin,
     MockSmsProvider,
     { provide: APP_GUARD, useClass: AuthGuard },
   ],
-  exports: [MockSmsProvider],
+  exports: [MockSmsProvider, AccountAccess],
 })
 export class AccountsModule {}

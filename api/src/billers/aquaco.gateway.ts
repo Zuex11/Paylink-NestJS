@@ -20,10 +20,11 @@ export class AquaCoGateway implements BillerGateway {
 
   constructor(private readonly baseUrl: string) {}
 
-  async inquire(account: string): Promise<Money> {
+  async inquire(account: string, signal?: AbortSignal): Promise<Money> {
     const xml = await this.post(
       'inquiry',
       `<InquiryRequest><Account>${esc(account)}</Account></InquiryRequest>`,
+      signal,
     );
     if (tag(xml, 'Result') === 'ERROR') {
       throw new Error('BILL_NOT_FOUND: AquaCo has no bill for this account.');
@@ -52,10 +53,11 @@ export class AquaCoGateway implements BillerGateway {
     return { kind: 'refused', code: answer.code, reason: answer.reason };
   }
 
-  async status(reference: string): Promise<StatusAnswer> {
+  async status(reference: string, signal?: AbortSignal): Promise<StatusAnswer> {
     const xml = await this.post(
       'status',
       `<StatusRequest><Reference>${esc(reference)}</Reference></StatusRequest>`,
+      signal,
     );
     return (tag(xml, 'Status') as StatusAnswer | undefined) ?? 'NOT_FOUND';
   }
@@ -67,11 +69,16 @@ export class AquaCoGateway implements BillerGateway {
     return parseSettlementCsv(await res.text());
   }
 
-  private async post(path: string, xml: string): Promise<string> {
+  private async post(
+    path: string,
+    xml: string,
+    signal?: AbortSignal,
+  ): Promise<string> {
     const res = await fetch(`${this.baseUrl}/aquaco/${path}`, {
       method: 'POST',
       headers: { 'content-type': 'application/xml' },
       body: xml,
+      signal,
     });
     return res.text();
   }

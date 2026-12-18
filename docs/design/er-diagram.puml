@@ -249,6 +249,26 @@ entity audit_records {
   * at : TIMESTAMPTZ
 }
 
+entity outbox_events {
+  * id : UUID <<PK>>
+  --
+  * seq : BIGINT
+  * type : VARCHAR
+  * payload : JSONB
+  * created_at : TIMESTAMPTZ
+  published_at : TIMESTAMPTZ
+}
+
+note bottom of outbox_events
+  Events saved with the change they report,
+  waiting to be sent (ADR 0002).
+end note
+
+note bottom of notifications
+  UNIQUE (event, reference, channel): an event
+  notifies once per channel (NOT-05).
+end note
+
 note bottom of wallets
   No balance column: balances are the sum of
   ledger_entries per wallet and bucket.

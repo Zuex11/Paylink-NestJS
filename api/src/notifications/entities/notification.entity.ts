@@ -2,6 +2,7 @@ import {
   Check,
   Column,
   Entity,
+  Index,
   JoinColumn,
   ManyToOne,
   PrimaryGeneratedColumn,
@@ -26,6 +27,10 @@ export const NOTIFICATION_STATUSES = [
 
 /** notifications: one message on one channel, with its retries. */
 @Entity('notifications')
+// NOT-05: one notification per event, reference and channel, ever.
+@Index('UQ_notification_once', ['event', 'reference', 'channel'], {
+  unique: true,
+})
 @Check(oneOf('event', NOTIFICATION_EVENTS))
 @Check(oneOf('channel', CHANNELS))
 @Check(oneOf('status', NOTIFICATION_STATUSES))

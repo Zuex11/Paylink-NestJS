@@ -27,20 +27,19 @@ export class ReconciliationEvents implements DomainEventListener, OnModuleInit {
     if (event.type !== 'CALLBACK_CONFLICT') {
       return;
     }
-    const flagged = await this.dataSource.manager.existsBy(
-      ReconciliationDifferenceEntity,
-      {
-        paymentId: event.paymentId,
-        type: 'CONFLICTING_CALLBACK',
-      },
-    );
-    if (!flagged) {
-      await this.dataSource.manager.insert(ReconciliationDifferenceEntity, {
+    // The unique index allows one flag per payment, so a redelivery, even
+    // at the same moment, adds nothing.
+    await this.dataSource.manager
+      .createQueryBuilder()
+      .insert()
+      .into(ReconciliationDifferenceEntity)
+      .values({
         paymentId: event.paymentId,
         settlementFileId: null,
         settlementLineId: null,
         type: 'CONFLICTING_CALLBACK',
-      });
-    }
+      })
+      .orIgnore()
+      .execute();
   }
 }

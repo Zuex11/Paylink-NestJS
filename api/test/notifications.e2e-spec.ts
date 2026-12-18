@@ -29,7 +29,11 @@ const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
 const sms = () => t.app.get(MockSmsProvider);
 const push = () => t.app.get(MockPushProvider);
 const email = () => t.app.get(MockEmailProvider);
-const settled = () => t.app.get(NotificationsService).idle();
+/** Every event is out of the outbox and every channel was tried once. */
+const settled = async () => {
+  await t.app.get(DomainEvents).idle();
+  await t.app.get(NotificationsService).idle();
+};
 const retries = () => t.app.get(NotificationRetryScheduler);
 
 interface Person {
@@ -512,9 +516,53 @@ describe('NOT-05 with a broker: a redelivered event creates nothing new', () => 
       `SELECT id FROM payments WHERE reference = $1`,
       [p.reference],
     );
-    bus.publish({ type: 'PAYMENT_COMPLETED', paymentId: row.id });
-    await bus.idle();
+    await bus.record(t.ds.manager, {
+      type: 'PAYMENT_COMPLETED',
+      paymentId: row.id,
+    });
+    bus.flush();
     await settled();
     expect(await notifications(sara.id)).toHaveLength(3);
+  });
+
+  it('the same event delivered 5 times at the same moment -> still one set, one SMS sent', async () => {
+    const sara = await person('CUSTOMER', true);
+    const [top]: { id: string }[] = await t.ds.query(
+      `INSERT INTO top_ups (idempotency_key, sender_id, wallet_id, amount, method, status)
+       SELECT 'SAME', $1, id, 500.00, 'CARD', 'COMPLETED' FROM wallets WHERE user_account_id = $1
+       RETURNING id`,
+      [sara.id],
+    );
+    const before = sms().sent.length;
+    const service = t.app.get(NotificationsService);
+    await Promise.all(
+      Array.from({ length: 5 }, () =>
+        service.on({ type: 'TOP_UP', topUpId: top.id }),
+      ),
+    );
+    expect(await notifications(sara.id)).toHaveLength(3);
+    expect(sms().sent.length - before).toBe(1);
+  });
+
+  it('the API stops after saving a notification and before sending it -> the scheduler sends it', async () => {
+    const sara = await person('CUSTOMER', false);
+    const saved = new Date();
+    // The state the crash leaves: saved, never tried, its first try overdue.
+    await t.ds.query(
+      `INSERT INTO notifications (user_account_id, event, channel, status, attempts, next_retry_at, message, reference, retry_delays_seconds)
+       VALUES ($1, 'TOP_UP', 'SMS', 'PENDING', 0, $2, 'after the crash', 'CRASH-1', '{30,300,900}')`,
+      [sara.id, saved],
+    );
+    sms().down = true;
+    await retries().runDue(saved);
+    sms().down = false;
+    const [first] = await notifications(sara.id);
+    // The late first try failed: the retries count from it (NOT-04).
+    expect(first).toMatchObject({ status: 'PENDING', attempts: 0 });
+    expect(first.first_failed_at).toEqual(saved);
+    expect(first.next_retry_at).toEqual(new Date(saved.getTime() + 30 * SEC));
+    await retries().runDue(new Date(saved.getTime() + 30 * SEC));
+    expect((await notifications(sara.id))[0].status).toBe('DELIVERED');
+    expect(sms().sent.at(-1)?.text).toBe('after the crash');
   });
 });

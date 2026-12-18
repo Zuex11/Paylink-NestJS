@@ -10,10 +10,10 @@ import {
  * Decorator pattern: wraps ANY gateway and adds the biller timeout (PAY-05,
  * B5) without changing the adapters. Every biller gets the same rule, and
  * a new biller gets it for free.
- * - inquiry: no answer in time -> BILLER_TIMEOUT (US-21)
+ * - inquiry: no answer in time -> BILLER_TIMEOUT (US-21), request cancelled
  * - payment: no answer in time -> "timeout", and the late answer (if it
  *   ever comes) is handed back so it can still resolve the payment (#27)
- * - re-query: no answer in time -> NO_ANSWER
+ * - re-query: no answer in time -> NO_ANSWER, request cancelled
  */
 export class TimeoutGateway implements BillerGateway {
   constructor(
@@ -22,8 +22,13 @@ export class TimeoutGateway implements BillerGateway {
   ) {}
 
   async inquire(account: string): Promise<Money | null> {
-    const result = await race(this.inner.inquire(account), this.timeoutMs);
+    const cancel = new AbortController();
+    const result = await race(
+      this.inner.inquire(account, cancel.signal),
+      this.timeoutMs,
+    );
     if (result.timedOut) {
+      cancel.abort();
       throw new Error(
         'BILLER_TIMEOUT: The biller is not responding. Please try again later.',
       );
@@ -42,8 +47,16 @@ export class TimeoutGateway implements BillerGateway {
   }
 
   async status(reference: string): Promise<StatusAnswer> {
-    const result = await race(this.inner.status(reference), this.timeoutMs);
-    return result.timedOut ? 'NO_ANSWER' : result.value;
+    const cancel = new AbortController();
+    const result = await race(
+      this.inner.status(reference, cancel.signal),
+      this.timeoutMs,
+    );
+    if (result.timedOut) {
+      cancel.abort();
+      return 'NO_ANSWER';
+    }
+    return result.value;
   }
 
   /** A daily batch file, not a live call: no timeout. */

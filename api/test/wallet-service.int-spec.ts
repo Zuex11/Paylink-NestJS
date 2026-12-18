@@ -583,3 +583,91 @@ describe('WAL-04 / US-07: a cash top-up credits a customer wallet only', () => {
     expect(await wallets.entries(float)).toHaveLength(1); // only the seed
   });
 });
+
+describe("PayLink's own wallets do not make payments queue (NFR-2, WAL-05)", () => {
+  it.each(['FEE_INCOME', 'BILLER_PAYABLE'] as const)(
+    'a %s credit does not wait for another payment that is still saving',
+    async (kind) => {
+      const id = await systemWallet(kind);
+      const credit = (ref: string) => ({
+        walletId: id,
+        amount: m('2.50'),
+        type: kind === 'FEE_INCOME' ? ('FEE' as const) : ('CHARGE' as const),
+        ref,
+        reason: 'fee',
+        actor: 'system',
+      });
+      const before = (await wallets.balance(id)).available;
+      let second: string | undefined;
+      await ds.transaction(async (em) => {
+        await wallets.credit(credit('QUEUE-1'), em); // not committed yet
+        const other = wallets.credit(credit('QUEUE-2')).then(() => 'saved');
+        second = await Promise.race([
+          other,
+          new Promise<string>((r) => setTimeout(() => r('WAITED'), 1000)),
+        ]);
+      });
+      expect(second).toBe('saved');
+      expect((await wallets.balance(id)).available.toString()).toBe(
+        before.add(m('5.00')).toString(),
+      );
+    },
+  );
+
+  it('40 fees at the same moment -> every one is in the balance, 100.00 more', async () => {
+    const id = await systemWallet('FEE_INCOME');
+    const before = (await wallets.balance(id)).available;
+    await Promise.all(
+      Array.from({ length: 40 }, (_, i) =>
+        wallets.credit({
+          walletId: id,
+          amount: m('2.50'),
+          type: 'FEE',
+          ref: `MANY-${i}`,
+          reason: 'fee',
+          actor: 'system',
+        }),
+      ),
+    );
+    expect((await wallets.balance(id)).available.toString()).toBe(
+      before.add(m('100.00')).toString(),
+    );
+  });
+
+  it('a credit to a wallet that does not exist -> WALLET_NOT_FOUND', async () => {
+    await expect(
+      wallets.credit({
+        walletId: '00000000-0000-4000-8000-000000000000',
+        amount: m('2.50'),
+        type: 'FEE',
+        ref: 'NONE',
+        reason: 'fee',
+        actor: 'system',
+      }),
+    ).rejects.toThrow('WALLET_NOT_FOUND');
+  });
+
+  it('20 first payments to a new biller at the same moment -> one payable wallet', async () => {
+    const [b]: { id: string }[] = await ds.query(
+      `INSERT INTO billers (name, category, integration_type, status)
+       VALUES ('NewCo', 'WATER', 'SOAP_XML', 'ACTIVE') RETURNING id`,
+    );
+    const ids = await Promise.all(
+      Array.from({ length: 20 }, () =>
+        ds.transaction((em) => wallets.billerWallet(b.id, em)),
+      ),
+    );
+    expect(new Set(ids).size).toBe(1);
+  });
+});
+
+async function systemWallet(
+  kind: 'FEE_INCOME' | 'BILLER_PAYABLE',
+): Promise<string> {
+  if (kind === 'FEE_INCOME') return wallets.feeIncomeWallet();
+  const [b]: { id: string }[] = await ds.query(
+    `INSERT INTO billers (name, category, integration_type, status)
+     VALUES ('PayableCo', 'WATER', 'SOAP_XML', 'ACTIVE') RETURNING id`,
+  );
+  return wallets.billerWallet(b.id);
+}

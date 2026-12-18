@@ -20,14 +20,18 @@ export type StatusAnswer =
  * Payments never knows which biller it is talking to (US-33, NFR-4).
  */
 export interface BillerGateway {
-  /** The bill amount for the account, or null for billers without bills. Throws BILL_NOT_FOUND. */
-  inquire(account: string): Promise<Money | null>;
+  /**
+   * The bill amount for the account, or null for billers without bills.
+   * Throws BILL_NOT_FOUND. Aborting `signal` cancels the request.
+   */
+  inquire(account: string, signal?: AbortSignal): Promise<Money | null>;
+  /** Takes no signal on purpose: a late answer still resolves the payment. */
   pay(req: {
     reference: string;
     account: string;
     amount: Money;
   }): Promise<PayAnswer>;
-  status(reference: string): Promise<StatusAnswer>;
+  status(reference: string, signal?: AbortSignal): Promise<StatusAnswer>;
   /** The biller's settlement file for a Cairo day (REC-01): what it received. */
   settlement(date: string): Promise<SettlementLine[]>;
 }

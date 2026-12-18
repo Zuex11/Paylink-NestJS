@@ -6,7 +6,6 @@ import { BillerServiceEntity } from '../catalog/entities/biller-service.entity';
 import { FeesService } from '../fees/fees.service';
 import { BusinessSettingsEntity } from '../settings/entities/business-settings.entity';
 import { DomainEvents } from '../shared/events/domain-events';
-import { WalletEntity } from '../wallet/entities/wallet.entity';
 import { WalletService } from '../wallet/wallet.service';
 import { PaymentState, stateOf } from './domain/payment-state';
 import { PaymentStateChangeEntity } from './entities/payment-state-change.entity';
@@ -112,7 +111,7 @@ export class PaymentProcessor {
         if (!payment.fee.isZero()) {
           await this.wallets.credit(
             {
-              walletId: await this.feeIncomeWallet(em),
+              walletId: await this.wallets.feeIncomeWallet(em),
               amount: payment.fee,
               type: 'FEE',
               ref,
@@ -152,10 +151,11 @@ export class PaymentProcessor {
         }
         payment.reasonCode = null;
         payment.reason = null;
+        // Saved with the payment; a duplicate never gets here (NOT-05).
+        await this.events.record(em, { type: 'PAYMENT_COMPLETED', paymentId });
       },
     );
-    // After the commit (NOT-03); a duplicate never gets here (NOT-05).
-    this.events.publish({ type: 'PAYMENT_COMPLETED', paymentId });
+    this.events.flush(); // after the commit (NOT-03)
     return completed;
   }
 
@@ -183,10 +183,11 @@ export class PaymentProcessor {
       payment.reason = reason;
       payment.nextRequeryAt = null;
       await this.move(em, payment, failed.refund(), 'held money returned');
+      // One set of notifications for Failed -> Refunded.
+      await this.events.record(em, { type: 'PAYMENT_FAILED', paymentId });
       return payment;
     });
-    // One set of notifications for Failed -> Refunded, after the commit.
-    this.events.publish({ type: 'PAYMENT_FAILED', paymentId });
+    this.events.flush(); // after the commit (NOT-03)
     return refunded;
   }
 
@@ -298,11 +299,6 @@ export class PaymentProcessor {
     });
   }
 
-  private async feeIncomeWallet(em: EntityManager): Promise<string> {
-    return (await em.findOneByOrFail(WalletEntity, { kind: 'FEE_INCOME' })).id;
-  }
-
-  /** The biller's payable account, created the first time it is needed. */
   private async billerWallet(
     em: EntityManager,
     payment: PaymentEntity,
@@ -310,13 +306,7 @@ export class PaymentProcessor {
     const service = await em.findOneByOrFail(BillerServiceEntity, {
       id: payment.billerServiceId,
     });
-    await em.query(
-      `INSERT INTO wallets (kind, biller_id) VALUES ('BILLER_PAYABLE', $1) ON CONFLICT (biller_id) DO NOTHING`,
-      [service.billerId],
-    );
-    return (
-      await em.findOneByOrFail(WalletEntity, { billerId: service.billerId })
-    ).id;
+    return this.wallets.billerWallet(service.billerId, em);
   }
 }
 

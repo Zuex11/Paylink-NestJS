@@ -13,6 +13,10 @@ export class InProcessTransport implements EventTransport {
   >();
   private readonly pending = new Set<Promise<void>>();
 
+  start(): void {
+    // nothing to connect to
+  }
+
   subscribe(
     queue: string,
     handler: (event: DomainEvent) => Promise<void>,

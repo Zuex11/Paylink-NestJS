@@ -26,7 +26,8 @@ export interface VelocityRejection {
 export abstract class FraudCheck {
   private next?: FraudCheck;
 
-  then(next: FraudCheck): FraudCheck {
+  /** Not named then(): an object with then() is treated as a promise. */
+  setNext(next: FraudCheck): FraudCheck {
     this.next = next;
     return next;
   }
@@ -93,13 +94,13 @@ export class VelocityCheck extends FraudCheck {
 /** Payments: the whole chain. */
 export function paymentChecks(): FraudCheck {
   const first = new SupportBlockCheck();
-  first.then(new TemporaryBlockCheck()).then(new VelocityCheck());
+  first.setNext(new TemporaryBlockCheck()).setNext(new VelocityCheck());
   return first;
 }
 
 /** Top-ups: the blocks only (top-ups are not velocity attempts). */
 export function topUpChecks(): FraudCheck {
   const first = new SupportBlockCheck();
-  first.then(new TemporaryBlockCheck());
+  first.setNext(new TemporaryBlockCheck());
   return first;
 }

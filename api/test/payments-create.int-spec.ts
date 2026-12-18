@@ -1,4 +1,5 @@
 import { DataSource } from 'typeorm';
+import { AccountAccess } from '../src/accounts/account-access';
 import { CatalogService } from '../src/catalog/catalog.service';
 import { FeesService } from '../src/fees/fees.service';
 import { PaymentsService } from '../src/payments/payments.service';
@@ -36,6 +37,7 @@ beforeAll(async () => {
     wallets,
     new FeesService(ds),
     new CatalogService(ds),
+    new AccountAccess(),
   );
   electroCo = await service('ElectroCo', 'ELECTRICITY', 'ACTIVE');
   aquaCo = await service('AquaCo', 'WATER', 'ACTIVE');

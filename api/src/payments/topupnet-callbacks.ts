@@ -112,7 +112,12 @@ export class TopUpNetCallbacks {
       `conflicting callback for ${now.reference}: ${success ? 'success' : 'failed'} but it is ${now.state}`,
     );
     // Reconciliation flags it for support, as an event (event-driven).
-    this.events.publish({ type: 'CALLBACK_CONFLICT', paymentId });
+    // Saved before TopUpNet gets its 200, so the flag cannot be lost.
+    await this.events.record(this.dataSource.manager, {
+      type: 'CALLBACK_CONFLICT',
+      paymentId,
+    });
+    this.events.flush();
   }
 
   private signedByTopUpNet(
