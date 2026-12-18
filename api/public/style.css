@@ -251,6 +251,12 @@ li .detail {
   color: var(--soft);
   overflow-wrap: anywhere;
 }
+#pages {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
 li .money {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;

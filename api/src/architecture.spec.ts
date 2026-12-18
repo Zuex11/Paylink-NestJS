@@ -44,7 +44,14 @@ const ALLOWED_READS: Record<string, string[]> = {
     'payments',
     'biller_services',
   ],
-  payments: ['user_accounts', 'wallets', 'ledger_entries', 'biller_services'],
+  payments: [
+    'user_accounts',
+    'wallets',
+    'ledger_entries',
+    'billers',
+    'biller_services',
+    'notifications',
+  ],
   reconciliation: [
     'payments',
     'payment_state_changes',
@@ -137,4 +144,17 @@ it("a module reads another module's tables only where ADR 0003 lists it", () => 
     Object.entries(ALLOWED_READS).map(([m, t]) => [m, [...t].sort()]),
   );
   expect(actual).toEqual(allowed);
+});
+
+it('hard case 8, NFR-4: no other module knows a concrete biller adapter', () => {
+  // The exception: TopUpNet answers by callback, and its endpoint belongs to
+  // Payments. A new biller that answers by callback needs an endpoint too.
+  const EXCEPTIONS = ['payments/topupnet-callbacks.ts'];
+  const knows = files
+    .filter((f) =>
+      /from '[^']*billers\/(?!biller-gateway|billers\.module)/.test(read(f)),
+    )
+    .map((f) => relative(root, f).split(sep).join('/'))
+    .filter((f) => !f.startsWith('billers/'));
+  expect(knows).toEqual(EXCEPTIONS);
 });

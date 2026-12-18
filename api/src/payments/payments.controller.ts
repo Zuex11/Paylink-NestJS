@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiHeader, ApiTags } from '@nestjs/swagger';
 import { DataSource } from 'typeorm';
+import { NotificationEntity } from '../notifications/entities/notification.entity';
 import { Roles, User } from '../shared/auth/auth.decorators';
 import type { CurrentUser } from '../shared/auth/auth.decorators';
 import { Money } from '../shared/money/money';
@@ -76,7 +77,7 @@ export class PaymentsController {
     return view(payment);
   }
 
-  /** US-41: details, every state change, and the ledger entries. */
+  /** US-41: details, every state change, ledger entries, notifications. */
   @Roles('SUPPORT')
   @Get('support/payments/:reference')
   async support(@Param('reference') reference: string) {
@@ -101,6 +102,10 @@ export class PaymentsController {
     const entries = await this.dataSource.manager.find(LedgerEntryEntity, {
       where: { transactionRef: reference },
     });
+    const notifications = await this.dataSource.manager.find(
+      NotificationEntity,
+      { where: { reference }, order: { channel: 'ASC' } },
+    );
     return {
       ...view(payment),
       billerName: payment.billerService?.biller?.name,
@@ -118,6 +123,12 @@ export class PaymentsController {
         type: e.type,
         amount: e.amount,
         at: e.createdAt,
+      })),
+      notifications: notifications.map((n) => ({
+        event: n.event,
+        channel: n.channel,
+        status: n.status,
+        message: n.message,
       })),
     };
   }

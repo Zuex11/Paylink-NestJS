@@ -17,7 +17,7 @@ beforeAll(async () => {
 });
 afterAll(() => db.stop());
 beforeEach(async () => {
-  await ds.query(`DELETE FROM audit_records`);
+  await ds.query(`TRUNCATE audit_records`); // append-only: DELETE is refused
   await ds.query(`DELETE FROM wallets WHERE kind = 'CUSTOMER'`);
   await ds.query(`DELETE FROM user_accounts`);
 });

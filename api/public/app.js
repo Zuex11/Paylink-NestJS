@@ -232,51 +232,60 @@ for (const link of document.querySelectorAll('[data-show]')) {
 
 // ---- Wallet ----
 
-async function loadWallet() {
-  const [balance, entries] = await Promise.all([
+let page = 1;
+
+/** The balance and one page of the history (US-04: 15 lines, newest first). */
+async function loadWallet(wanted = 1) {
+  const [balance, history] = await Promise.all([
     call('GET', '/wallet'),
-    call('GET', '/wallet/history'),
+    call('GET', `/wallet/history?page=${wanted}`),
   ]);
+  page = history.page;
   $('available').textContent = grouped(balance.available);
   $('held').textContent = grouped(balance.held);
-
-  // One line per action, newest first (decision A5): the ledger has several
-  // entries for one payment (a hold, then a charge or a release).
-  const actions = new Map();
-  for (const entry of entries) {
-    const all = actions.get(entry.reference) ?? [];
-    actions.set(entry.reference, [...all, entry]);
-  }
-  const lines = [...actions.values()].reverse().map(activityLine);
-  $('activity').replaceChildren(...lines);
-  $('no-activity').hidden = lines.length > 0;
+  $('activity').replaceChildren(...history.items.map(activityLine));
+  $('no-activity').hidden = history.totalItems > 0;
+  $('pages').hidden = history.pages < 2;
+  $('page').textContent = `Page ${page} of ${history.pages}`;
+  $('newer').disabled = page <= 1;
+  $('older').disabled = page >= history.pages;
 }
 
-function activityLine(entries) {
-  const has = (type) => entries.some((e) => e.type === type);
-  const [first] = entries;
-  const when = new Date(first.at).toLocaleString();
-  const amount = grouped(first.amount.replace('-', ''));
-  let [title, detail, sign, state] = ['Correction', when, '-', ''];
-  if (has('TOPUP')) {
-    [title, sign] = ['Top-up', '+'];
-  } else if (has('HOLD')) {
-    title = 'Bill payment';
-    detail = `${first.reference}, ${when}`;
-    state = has('CHARGE')
-      ? 'Paid'
-      : has('RELEASE')
-        ? 'Returned to you'
-        : 'In progress';
-    if (has('RELEASE')) sign = ''; // nothing left the wallet in the end
-  }
+for (const [id, step] of [
+  ['newer', -1],
+  ['older', 1],
+]) {
+  $(id).addEventListener('click', () => {
+    loadWallet(page + step).catch((error) => notice(error.message, 'bad'));
+  });
+}
+
+function activityLine(item) {
+  const titles = {
+    PAYMENT: item.biller,
+    TOP_UP: 'Top-up',
+    CASH_GIVEN: 'Cash top-up for a customer',
+    CORRECTION: 'Correction',
+  };
+  const states = {
+    Completed: item.type === 'PAYMENT' ? 'Paid' : '',
+    Refunded: 'Returned to you',
+    Failed: 'Not paid',
+    Rejected: 'Not paid',
+  };
+  const when = new Date(item.at).toLocaleString();
+  const detail = item.type === 'PAYMENT' ? `${item.reference}, ${when}` : when;
+  const came = item.amount.startsWith('-') ? '' : '+';
   const line = document.createElement('li');
   const left = document.createElement('span');
-  left.append(element('span', title), element('span', detail, 'detail'));
+  left.append(
+    element('span', titles[item.type]),
+    element('span', detail, 'detail'),
+  );
   const right = element('span', '', 'money');
   right.append(
-    element('span', `${sign}${amount}`),
-    element('span', state, 'detail'),
+    element('span', `${came}${grouped(item.amount)}`),
+    element('span', states[item.status] ?? 'In progress', 'detail'),
   );
   line.append(left, right);
   return line;
