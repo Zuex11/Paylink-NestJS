@@ -60,7 +60,7 @@ Everything below can be done in Swagger at http://localhost:3000/docs: call **PO
    ```
 
    Then **POST /auth/verify-otp** and **POST /auth/sign-in**.
-4. **Top up** with **POST /top-ups/card** (header `Idempotency-Key`, a 16-digit card number such as `4111111111111111`; `4000000000000002` is declined), then check **GET /wallet**.
+4. **Top up** with **POST /top-ups/card** (header `Idempotency-Key`, a 16-digit card number such as `4111111111111111`; any number ending in `0000` is declined), then check **GET /wallet**.
 5. **Pay a bill:** **GET /billers** for the service id, **POST /payments/inquiry**, then **POST /payments** with an `Idempotency-Key`. Input values are keyed by field name, e.g. `{ "Meter number": "12345678901" }`.
 
 **Mock biller test data:** an account ending in `0000` is refused; ElectroCo meters ending in `8888` give an unknown error, `9999` answer after the 10 s timeout (the payment becomes `Unknown` and is re-queried), `7777` are refused after the timeout; a TopUpNet number ending in `22` gets its callback twice.

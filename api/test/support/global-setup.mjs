@@ -7,12 +7,15 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const PORT = 54331;
-const MOCK_BILLERS_PORT = 54400;
+// Two runs at the same time (integration and e2e) need their own ports and
+// data folder: set TEST_PORT_OFFSET for the second one.
+const OFFSET = Number(process.env.TEST_PORT_OFFSET ?? 0);
+const PORT = 54331 + OFFSET;
+const MOCK_BILLERS_PORT = 54400 + OFFSET;
 
 export default async function globalSetup() {
   const server = new EmbeddedPostgres({
-    databaseDir: join(here, '..', '..', '.pg-test', 'integration'),
+    databaseDir: join(here, '..', '..', '.pg-test', `integration${OFFSET || ''}`),
     user: 'paylink',
     password: 'paylink',
     port: PORT,

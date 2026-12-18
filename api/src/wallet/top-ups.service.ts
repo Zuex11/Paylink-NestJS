@@ -12,8 +12,8 @@ import { WalletService } from './wallet.service';
 
 /** IDEM-07: a key is remembered for 24 hours. */
 const KEY_WINDOW_MS = 24 * 60 * 60 * 1000;
-/** The simulated card service declines this test card (US-06). */
-const DECLINED_CARD = '4000000000000002';
+/** The simulated card service declines cards ending in this (US-06, D2). */
+const DECLINED_SUFFIX = '0000';
 
 /**
  * Card top-ups (US-05, US-06) and agent cash top-ups (US-07, US-08), with
@@ -58,7 +58,7 @@ export class TopUpsService {
           return { topUp: previous, fresh: false };
         }
         await this.checkLimits(em, input.amount);
-        const declined = input.cardNumber === DECLINED_CARD;
+        const declined = input.cardNumber.endsWith(DECLINED_SUFFIX);
         const topUp = await em.save(TopUpEntity, {
           idempotencyKey: key,
           senderId: customer.id,

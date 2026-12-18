@@ -12,7 +12,7 @@ export class CardTopUpDto {
 
   @ApiProperty({
     example: '4242424242424242',
-    description: 'Simulated card; 4000000000000002 is declined',
+    description: 'Simulated card; a number ending in 0000 is declined',
   })
   @Matches(/^\d{16}$/, { message: 'cardNumber must be 16 digits' })
   cardNumber!: string;
