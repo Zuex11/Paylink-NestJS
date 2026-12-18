@@ -221,16 +221,17 @@ export class AccountsService {
         newValue: status,
         reason: approve ? 'approved' : (reason ?? ''),
       });
-      return { id: requestId, status, userId: request.userAccountId };
+      if (approve) {
+        await this.events.record(em, {
+          type: 'VERIFICATION_APPROVED',
+          userId: request.userAccountId,
+          requestId,
+        });
+      }
+      return { id: requestId, status };
     });
-    if (approve) {
-      this.events.publish({
-        type: 'VERIFICATION_APPROVED',
-        userId: decided.userId,
-        requestId: decided.id,
-      });
-    }
-    return { id: decided.id, status: decided.status };
+    this.events.flush(); // after the commit (NOT-03)
+    return decided;
   }
 
   /**

@@ -169,13 +169,15 @@ export class TopUpsService {
           `SELECT id FROM user_accounts WHERE id = $1 FOR UPDATE`,
           [senderId],
         );
-        return work(em, key, at ?? new Date());
-      })
-      .then(({ topUp, fresh }) => {
-        // A new completed top-up, after the commit (NOT-01, NOT-05).
+        const { topUp, fresh } = await work(em, key, at ?? new Date());
+        // Only a new completed top-up is an event (NOT-01, NOT-05).
         if (fresh) {
-          this.events.publish({ type: 'TOP_UP', topUpId: topUp.id });
+          await this.events.record(em, { type: 'TOP_UP', topUpId: topUp.id });
         }
+        return topUp;
+      })
+      .then((topUp) => {
+        this.events.flush(); // after the commit (NOT-03)
         return topUp;
       });
   }

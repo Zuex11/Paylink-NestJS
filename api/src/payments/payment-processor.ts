@@ -151,10 +151,11 @@ export class PaymentProcessor {
         }
         payment.reasonCode = null;
         payment.reason = null;
+        // Saved with the payment; a duplicate never gets here (NOT-05).
+        await this.events.record(em, { type: 'PAYMENT_COMPLETED', paymentId });
       },
     );
-    // After the commit (NOT-03); a duplicate never gets here (NOT-05).
-    this.events.publish({ type: 'PAYMENT_COMPLETED', paymentId });
+    this.events.flush(); // after the commit (NOT-03)
     return completed;
   }
 
@@ -182,10 +183,11 @@ export class PaymentProcessor {
       payment.reason = reason;
       payment.nextRequeryAt = null;
       await this.move(em, payment, failed.refund(), 'held money returned');
+      // One set of notifications for Failed -> Refunded.
+      await this.events.record(em, { type: 'PAYMENT_FAILED', paymentId });
       return payment;
     });
-    // One set of notifications for Failed -> Refunded, after the commit.
-    this.events.publish({ type: 'PAYMENT_FAILED', paymentId });
+    this.events.flush(); // after the commit (NOT-03)
     return refunded;
   }
 

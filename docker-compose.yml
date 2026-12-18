@@ -3,6 +3,7 @@
 
 services:
   db:
+    restart: unless-stopped
     image: postgres:17-alpine
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-paylink}
@@ -19,6 +20,7 @@ services:
       retries: 10
 
   rabbitmq:
+    restart: unless-stopped
     # Notifications and Reconciliation receive their events through it.
     image: rabbitmq:3-management-alpine
     ports:
@@ -32,6 +34,7 @@ services:
       retries: 20
 
   mock-billers:
+    restart: unless-stopped
     build: ./mock-billers
     environment:
       PORT: 4000
@@ -45,6 +48,7 @@ services:
       - "4000:4000"
 
   api:
+    restart: unless-stopped
     build: ./api
     environment:
       PORT: 3000

@@ -52,7 +52,10 @@ beforeEach(() => {
     connections.push(c);
     return Promise.resolve(c);
   });
-  bus = new RabbitMqTransport('amqp://fake', 'x', { retryMs: 10, confirmMs: 50 });
+  bus = new RabbitMqTransport('amqp://fake', 'x', {
+    retryMs: 10,
+    confirmMs: 50,
+  });
 });
 afterEach(() => bus.close());
 

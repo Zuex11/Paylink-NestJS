@@ -92,7 +92,9 @@ maybe('RabbitMQ transport (real broker)', () => {
       sent = await bus
         .publish({ id, type: 'TOP_UP', topUpId: 't2' })
         .then(() => true)
-        .catch(() => new Promise<boolean>((r) => setTimeout(() => r(false), 100)));
+        .catch(
+          () => new Promise<boolean>((r) => setTimeout(() => r(false), 100)),
+        );
     }
     await waitFor(() => got.some((e) => e.id === id));
     expect(got.map((e) => e.id)).toContain(id);

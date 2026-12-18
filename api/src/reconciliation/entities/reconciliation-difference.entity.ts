@@ -2,6 +2,7 @@ import {
   Check,
   Column,
   Entity,
+  Index,
   JoinColumn,
   ManyToOne,
   PrimaryGeneratedColumn,
@@ -30,6 +31,10 @@ export const DIFFERENCE_TYPES = [
  * file, so settlement_file_id is optional.
  */
 @Entity('reconciliation_differences')
+@Index('UQ_conflict_once', ['paymentId'], {
+  unique: true,
+  where: "type = 'CONFLICTING_CALLBACK'",
+})
 @Check(oneOf('type', DIFFERENCE_TYPES))
 export class ReconciliationDifferenceEntity {
   @PrimaryGeneratedColumn('uuid')

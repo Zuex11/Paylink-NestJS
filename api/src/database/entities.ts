@@ -15,6 +15,7 @@ import { ReconciliationDifferenceEntity } from '../reconciliation/entities/recon
 import { SettlementFileEntity } from '../reconciliation/entities/settlement-file.entity';
 import { SettlementLineEntity } from '../reconciliation/entities/settlement-line.entity';
 import { BusinessSettingsEntity } from '../settings/entities/business-settings.entity';
+import { OutboxEventEntity } from '../shared/events/entities/outbox-event.entity';
 import { LedgerEntryEntity } from '../wallet/entities/ledger-entry.entity';
 import { TopUpEntity } from '../wallet/entities/top-up.entity';
 import { WalletEntity } from '../wallet/entities/wallet.entity';
@@ -41,4 +42,5 @@ export const ALL_ENTITIES = [
   SettlementLineEntity,
   ReconciliationDifferenceEntity,
   AuditRecordEntity,
+  OutboxEventEntity,
 ];

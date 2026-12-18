@@ -27,14 +27,15 @@ beforeEach(() => ds.query(`DELETE FROM outbox_events`));
 /** A broker that can be down. */
 class Broker implements EventTransport {
   down = false;
+  delayMs = 0;
   readonly got: DomainEvent[] = [];
   start = () => undefined;
   subscribe = () => Promise.resolve();
   close = () => Promise.resolve();
-  publish(event: DomainEvent): Promise<void> {
-    if (this.down) return Promise.reject(new Error('broker down'));
+  async publish(event: DomainEvent): Promise<void> {
+    if (this.delayMs) await new Promise((r) => setTimeout(r, this.delayMs));
+    if (this.down) throw new Error('broker down');
     this.got.push(event);
-    return Promise.resolve();
   }
 }
 
@@ -44,14 +45,12 @@ const paid = (paymentId: string): DomainEvent => ({
   type: 'PAYMENT_COMPLETED',
   paymentId,
 });
-const waiting = async () =>
-  Number(
-    (
-      (await ds.query(
-        `SELECT count(*) AS n FROM outbox_events WHERE published_at IS NULL`,
-      )) as { n: string }[]
-    )[0].n,
+const waiting = async () => {
+  const [row]: { n: string }[] = await ds.query(
+    `SELECT count(*) AS n FROM outbox_events WHERE published_at IS NULL`,
   );
+  return Number(row.n);
+};
 
 describe('delivery', () => {
   it('every queue gets the event once, with the same id', async () => {
@@ -132,7 +131,9 @@ describe('nothing is lost, nothing is invented', () => {
   });
 
   it('two API instances send 120 events at the same time -> each one once', async () => {
+    // A slow broker, so both are still sending when the other one reads.
     const broker = new Broker();
+    broker.delayMs = 3;
     const one = bus(broker);
     const two = bus(broker);
     for (let i = 0; i < 120; i += 1) {

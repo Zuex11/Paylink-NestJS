@@ -1,16 +1,20 @@
 import {
   Global,
+  Inject,
   Injectable,
   Logger,
   Module,
+  OnApplicationBootstrap,
   OnModuleDestroy,
-  OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
+import { DataSource, EntityManager } from 'typeorm';
+import { OutboxEventEntity } from './entities/outbox-event.entity';
 import { InProcessTransport } from './in-process.transport';
 import { RabbitMqTransport } from './rabbitmq.transport';
 
-/** Things that happened, published after their transaction commits. */
+/** Things that happened, saved with the change they report. */
 export type DomainEvent = (
   | { type: 'PAYMENT_COMPLETED'; paymentId: string }
   | { type: 'PAYMENT_FAILED'; paymentId: string }
@@ -28,6 +32,9 @@ export interface DomainEventListener {
 
 /** How events travel: in the process, or through RabbitMQ. */
 export interface EventTransport {
+  /** Starts connecting, if there is something to connect to. */
+  start(): void;
+  /** Fails when the event was not taken; it is then tried again. */
   publish(event: DomainEvent): Promise<void>;
   subscribe(
     queue: string,
@@ -36,85 +43,174 @@ export interface EventTransport {
   close(): Promise<void>;
 }
 
+/** Events sent per transaction. */
+const BATCH = 50;
+
 /**
  * Observer pattern: the subject. Payments, top-ups, verification and the
- * TopUpNet callbacks only publish what happened; Notifications and
+ * TopUpNet callbacks only say what happened; Notifications and
  * Reconciliation subscribe, each with its own queue, and never affect the
  * publisher (NOT-03).
  *
- * The transport is chosen by configuration: with RABBITMQ_URL, events go
- * through RabbitMQ (durable, persistent, acknowledged after handling, so a
- * crash means redelivery, not loss); without it they stay in the process
- * (tests and a simple local run). Publishers do not know which one runs.
+ * Outbox (ADR 0002): record() saves the event in the publisher's own
+ * transaction, so the change and its event are saved together or not at
+ * all. After the commit, flush() wakes the relay, which hands the waiting
+ * events to the transport and marks them published. An event that could
+ * not be sent (a crash, RabbitMQ down) stays in the table and is sent by
+ * the next run: every OUTBOX_POLL_MS (default 1 s; 0 = off, as in the
+ * tests) and at start-up. A crash between sending and marking sends it
+ * twice, so consumers must be idempotent (NOT-05).
+ *
+ * The transport is chosen by configuration: RabbitMQ with RABBITMQ_URL,
+ * otherwise inside the process. Publishers do not know which one runs.
  */
 @Injectable()
-export class DomainEvents implements OnModuleInit, OnModuleDestroy {
+export class DomainEvents implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly logger = new Logger('DomainEvents');
-  private readonly local = new InProcessTransport();
-  private transport: EventTransport = this.local;
-  private ready: Promise<void> = Promise.resolve();
-  private readonly subscriptions: {
-    queue: string;
-    listener: DomainEventListener;
-  }[] = [];
-  private readonly publishing = new Set<Promise<void>>();
+  private readonly transport: EventTransport;
+  private relaying?: Promise<void>;
+  private again = false;
+  private stuck = false;
+  private timer?: NodeJS.Timeout;
 
-  async onModuleInit(): Promise<void> {
-    const url = process.env.RABBITMQ_URL;
-    if (!url) {
-      return;
+  constructor(
+    /** Absent only in tests that build a publisher by hand. */
+    @Optional() private readonly dataSource?: DataSource,
+    @Optional() @Inject('EVENT_TRANSPORT') transport?: EventTransport,
+  ) {
+    this.transport = transport ?? new InProcessTransport();
+  }
+
+  /** After every module subscribed (they do it in onModuleInit). */
+  onApplicationBootstrap(): void {
+    this.transport.start();
+    const every = Number(process.env.OUTBOX_POLL_MS ?? 1000);
+    if (every > 0) {
+      this.timer = setInterval(() => this.flush(), every);
     }
-    this.ready = RabbitMqTransport.connect(
-      url,
-      process.env.RABBITMQ_EXCHANGE ?? 'paylink.events',
-    ).then(async (rabbit) => {
-      this.transport = rabbit;
-      for (const s of this.subscriptions) {
-        await rabbit.subscribe(s.queue, (e) =>
-          Promise.resolve(s.listener.on(e)),
-        );
-      }
-      this.logger.log('events go through RabbitMQ');
-    });
-    await this.ready;
+    this.flush(); // whatever the last run left behind
   }
 
   async onModuleDestroy(): Promise<void> {
+    clearInterval(this.timer);
+    await this.relayed();
     await this.transport.close();
   }
 
   /** A consumer and its own queue (every queue gets every event). */
   subscribe(queue: string, listener: DomainEventListener): void {
-    this.subscriptions.push({ queue, listener });
-    void this.transport.subscribe(queue, (e) =>
-      Promise.resolve(listener.on(e)),
-    );
+    void this.transport.subscribe(queue, async (e) => {
+      await listener.on(e);
+    });
   }
 
-  /** Never throws into the publisher: its change is already committed. */
-  publish(event: DomainEvent): void {
-    const stamped = { ...event, id: event.id ?? randomUUID() };
-    const work = this.ready
-      .then(() => this.transport.publish(stamped))
-      .catch((error) =>
-        this.logger.error(`could not publish ${event.type}: ${String(error)}`),
-      );
-    this.publishing.add(work);
-    void work.finally(() => this.publishing.delete(work));
+  /** Saves the event in the caller's transaction. Call flush() after the commit. */
+  async record(em: EntityManager, event: DomainEvent): Promise<void> {
+    const id = event.id ?? randomUUID();
+    await em.insert(OutboxEventEntity, {
+      id,
+      type: event.type,
+      payload: { ...event, id },
+    });
+  }
+
+  /** Sends what is waiting, in the background; never throws. */
+  flush(): void {
+    if (!this.dataSource) {
+      return;
+    }
+    if (this.relaying) {
+      this.again = true; // one more round: this event may be too new for this one
+      return;
+    }
+    this.relaying = this.relay().finally(() => {
+      this.relaying = undefined;
+      if (this.again) {
+        this.again = false;
+        this.flush();
+      }
+    });
+  }
+
+  /** Waits until nothing is being sent or handled in this process (tests). */
+  async idle(): Promise<void> {
+    await this.relayed();
+    if (this.transport instanceof InProcessTransport) {
+      await this.transport.idle();
+    }
+  }
+
+  private async relayed(): Promise<void> {
+    while (this.relaying) {
+      await this.relaying;
+    }
+  }
+
+  private async relay(): Promise<void> {
+    try {
+      while ((await this.relayBatch()) === BATCH);
+      if (this.stuck) {
+        this.logger.log('events are sent again');
+      }
+      this.stuck = false;
+    } catch (error) {
+      if (!this.stuck) {
+        this.logger.warn(`events wait in the outbox: ${String(error)}`);
+      }
+      this.stuck = true;
+    }
   }
 
   /**
-   * In-process transport only: waits until every publish in flight has
-   * reached the transport and every delivery has finished (tests).
+   * Sends the oldest waiting events in order. Their rows are locked, and
+   * rows another instance is sending are skipped, so each is sent once.
    */
-  async idle(): Promise<void> {
-    while (this.publishing.size > 0) {
-      await Promise.all([...this.publishing]);
+  private async relayBatch(): Promise<number> {
+    let failure: Error | undefined;
+    const sent = await this.dataSource!.transaction(async (em) => {
+      const rows: { id: string; payload: DomainEvent }[] = await em.query(
+        `SELECT id, payload FROM outbox_events WHERE published_at IS NULL
+          ORDER BY seq LIMIT ${BATCH} FOR UPDATE SKIP LOCKED`,
+      );
+      const done: string[] = [];
+      for (const row of rows) {
+        try {
+          await this.transport.publish(row.payload);
+          done.push(row.id);
+        } catch (error) {
+          failure = error instanceof Error ? error : new Error(String(error));
+          break; // keep the order; what was sent is still marked below
+        }
+      }
+      if (done.length > 0) {
+        await em.query(
+          `UPDATE outbox_events SET published_at = clock_timestamp() WHERE id = ANY($1::uuid[])`,
+          [done],
+        );
+      }
+      return done.length;
+    });
+    if (failure) {
+      throw failure;
     }
-    await this.local.idle();
+    return sent;
   }
 }
 
+const transportProvider = {
+  provide: 'EVENT_TRANSPORT',
+  useFactory: (): EventTransport =>
+    process.env.RABBITMQ_URL
+      ? new RabbitMqTransport(
+          process.env.RABBITMQ_URL,
+          process.env.RABBITMQ_EXCHANGE ?? 'paylink.events',
+        )
+      : new InProcessTransport(),
+};
+
 @Global()
-@Module({ providers: [DomainEvents], exports: [DomainEvents] })
+@Module({
+  providers: [transportProvider, DomainEvents],
+  exports: [DomainEvents],
+})
 export class EventsModule {}
