@@ -17,6 +17,13 @@
 //   ElectroCo meter ending in 7777           -> refused after the timeout
 //   ElectroCo meter ending in 6666           -> paid, but a re-query of it
 //                                              answers after the timeout
+//
+// One biller can be taken down while the others work (NFR-3):
+//   PUT /control/aquaco {"state": "down"}         nobody can reach it
+//                       {"state": "no-payments"}  inquiries work; a payment
+//                                                gets no answer, not recorded
+//                       {"state": "up"}
+//
 //   TopUpNet mobile ending in 22             -> the callback is sent twice
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import http from 'node:http';
@@ -46,7 +53,18 @@ export function createServer({ delayScale = 1, callbackDelayMs = 2000, topUpNetS
   const record = (biller, reference, amount, status, account = '') =>
     received[biller].set(reference, { amount, status, date: cairoDate(), account });
 
+  /** Which billers are down: 'up', 'down' or 'no-payments' (NFR-3). */
+  const state = { electroco: 'up', aquaco: 'up', topupnet: 'up' };
+  const PAYMENT_PATHS = ['/electroco/v2/payments', '/aquaco/pay', '/topupnet/topups'];
+
   const routes = [
+    ['PUT', /^\/control\/(\w+)$/, async (req, res, [biller]) => {
+      const wanted = (await readJson(req)).state;
+      if (!Object.hasOwn(state, biller)) return sendJson(res, 404, { error: 'NO_SUCH_BILLER' });
+      if (!['up', 'down', 'no-payments'].includes(wanted)) return sendJson(res, 400, { error: 'NO_SUCH_STATE' });
+      state[biller] = wanted;
+      return sendJson(res, 200, state);
+    }],
     ['GET', /^\/health$/, (req, res) => sendJson(res, 200, { status: 'ok' })],
 
     // ---- ElectroCo API v2: REST/JSON, piasters, signed requests ----
@@ -177,6 +195,9 @@ export function createServer({ delayScale = 1, callbackDelayMs = 2000, topUpNetS
 
   return http.createServer(async (req, res) => {
     const path = new URL(req.url, 'http://x').pathname;
+    const down = state[path.split('/')[1]];
+    if (down === 'down') return req.socket.destroy();
+    if (down === 'no-payments' && req.method === 'POST' && PAYMENT_PATHS.includes(path)) return; // never answers
     for (const [method, pattern, handler] of routes) {
       const match = req.method === method && pattern.exec(path);
       if (match) {

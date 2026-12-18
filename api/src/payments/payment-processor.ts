@@ -12,6 +12,8 @@ import { PaymentStateChangeEntity } from './entities/payment-state-change.entity
 import { PaymentEntity } from './entities/payment.entity';
 
 const PROCESSING = 'Your payment is being processed.';
+/** Added to the biller timeout: no result by then means the API stopped. */
+const ANSWER_GRACE_MS = 60_000;
 
 /**
  * Payment Processing, part 2: sends a FundsHeld payment to its biller and
@@ -233,11 +235,15 @@ export class PaymentProcessor {
       // PAY-07: the payment keeps the re-query times and the callback wait
       // that are in configuration now, whatever changes later.
       payment.requeryDelaysMinutes = settings.requeryDelaysMinutes;
-      if (service.biller!.integrationType === 'ASYNC_CALLBACK') {
-        payment.nextRequeryAt = new Date(
-          Date.now() + settings.callbackTimeoutMinutes * 60_000,
-        );
-      }
+      // When the scheduler looks at it if nothing else decides it first: the
+      // end of the callback wait, or, for a biller that answers at once, a
+      // time that only passes if the API stopped while waiting.
+      payment.nextRequeryAt = new Date(
+        Date.now() +
+          (service.biller!.integrationType === 'ASYNC_CALLBACK'
+            ? settings.callbackTimeoutMinutes * 60_000
+            : settings.billerTimeoutSeconds * 1000 + ANSWER_GRACE_MS),
+      );
       await em.save(payment);
       return {
         payment,

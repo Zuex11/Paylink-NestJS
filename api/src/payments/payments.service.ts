@@ -37,6 +37,8 @@ interface Rejection {
 
 /** IDEM-07: a key is remembered for 24 hours after its first request. */
 const KEY_WINDOW_MS = 24 * 60 * 60 * 1000;
+/** A held payment not sent by then was left by a stopped API: send it. */
+const SEND_WITHIN_MS = 60_000;
 /** LIM-03: the states whose bill amount counts toward the daily limit. */
 const COUNTED_STATES = ['Completed', 'FundsHeld', 'SentToBiller', 'Unknown'];
 
@@ -190,6 +192,9 @@ export class PaymentsService {
       const from = stateOf(payment.state);
       const to = rejection ? from.reject() : from.hold();
       payment.state = to.name;
+      payment.nextRequeryAt = rejection
+        ? null
+        : new Date(Date.now() + SEND_WITHIN_MS);
       payment.reasonCode = rejection?.code ?? null;
       payment.reason = rejection?.message ?? null;
       await em.save(payment);
