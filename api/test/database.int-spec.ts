@@ -27,6 +27,7 @@ const ERD_TABLES = [
   'settlement_lines',
   'reconciliation_differences',
   'audit_records',
+  'outbox_events',
 ].sort();
 
 const db = new TestDatabase('schema_test');
@@ -122,7 +123,7 @@ async function insertPayment(
 }
 
 describe('schema from the migration', () => {
-  it('creates exactly the 20 tables of the ER diagram', async () => {
+  it('creates exactly the 21 tables of the ER diagram', async () => {
     const rows: { table_name: string }[] = await ds.query(
       `SELECT table_name FROM information_schema.tables
         WHERE table_schema = 'public' AND table_type = 'BASE TABLE'

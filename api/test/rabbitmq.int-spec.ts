@@ -15,8 +15,10 @@ maybe('RabbitMQ transport (real broker)', () => {
   const exchange = `paylink.test.${randomUUID().slice(0, 8)}`;
   const transports: RabbitMqTransport[] = [];
   const open = async () => {
-    const t = await RabbitMqTransport.connect(url!, exchange);
+    const t = new RabbitMqTransport(url!, exchange, { retryMs: 100 });
     transports.push(t);
+    t.start();
+    await t.connected();
     return t;
   };
   const waitFor = async (check: () => boolean) => {
@@ -75,5 +77,24 @@ maybe('RabbitMQ transport (real broker)', () => {
     });
     await waitFor(() => calls >= 2);
     expect(calls).toBeGreaterThanOrEqual(2);
+  });
+
+  it('the connection is cut -> it reconnects, and later events still arrive', async () => {
+    const bus = await open();
+    const got: DomainEvent[] = [];
+    await bus.subscribe(`${exchange}.cut`, (e) =>
+      Promise.resolve(void got.push(e)),
+    );
+    bus.cutForTest();
+    const id = randomUUID();
+    let sent = false;
+    for (let i = 0; i < 50 && !sent; i += 1) {
+      sent = await bus
+        .publish({ id, type: 'TOP_UP', topUpId: 't2' })
+        .then(() => true)
+        .catch(() => new Promise<boolean>((r) => setTimeout(() => r(false), 100)));
+    }
+    await waitFor(() => got.some((e) => e.id === id));
+    expect(got.map((e) => e.id)).toContain(id);
   });
 });
