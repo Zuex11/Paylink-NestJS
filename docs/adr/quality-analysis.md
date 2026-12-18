@@ -2,7 +2,7 @@
 
 For the architecture chosen in ADR 0001 to 0003 (modular monolith, direct calls for money and events for side effects, one PostgreSQL database). Targets come from NFR-2, NFR-3 and NFR-4 in `docs/requirements.md`.
 
-**What is measured:** NFR-3 (one biller down) and NFR-4 (the ElectroCo v2 diff) pass. NFR-2 (load) was run for 15 seconds on a busy laptop without Docker; the full minute on the deployment laptop is not measured yet. `scripts/test-nfr.sh` runs both tests on a stack of its own; CI runs NFR-3 in full and a small load on every push. No numbers are claimed that we did not get.
+**What is measured:** NFR-3 (one biller down) and NFR-4 (the ElectroCo v2 diff) pass. NFR-2 (load) was run for the full minute on a busy development laptop: every payment succeeded, but the answers were slow (see below). It is not measured on the deployment laptop yet. `scripts/test-nfr.sh` runs both tests on a stack of its own; CI runs NFR-3 in full and a small load on every push. No numbers are claimed that we did not get.
 
 ## Performance (NFR-2: 100 payments per second for 1 minute, 0 server errors)
 
@@ -30,7 +30,9 @@ For the architecture chosen in ADR 0001 to 0003 (modular monolith, direct calls 
 | ElectroCo answers, 95% within | 18.5 s | 2.0 s |
 | All answered after | 36.9 s | 22.6 s |
 
-In both runs every payment ended `Completed` and the money added up to the last piaster. The test needs 95% of the ElectroCo answers within 2,000 ms to say that the rate is sustained; the second run had 2,011 ms, so it **does not pass yet** on that laptop. The load generator, the mock billers and the database shared its CPU.
+In both runs every payment ended `Completed` and the money added up to the last piaster.
+
+**The full minute** (4 workers, same laptop, while another program used more than a third of its CPU): 6,000 payments sent at 100 per second, 6,000 accepted, 0 server errors, all `Completed`, no negative balance, nothing left on hold. That is what NFR-2 asks for (E2). But the API did not keep up comfortably: the median ElectroCo answer took 4.9 s, and the last answer came 10 s after the last request. Our test is stricter than NFR-2: it also wants 95% of the ElectroCo answers within 2 s, so that a growing queue cannot pass, and by that rule this run **fails**. The load generator, the mock billers and the database shared the same CPU.
 
 **How it is measured:** `scripts/test-nfr.sh` sends requests at fixed times, whether the API keeps up or not, split equally over ElectroCo, AquaCo and TopUpNet. Then it checks the database: payments equal accepted requests, all states final, no negative balance, nothing on hold, and customers + bills + fees equal the money put in (E2). It is a small Node script instead of k6, so it needs nothing but Docker.
 
@@ -51,13 +53,15 @@ In both runs every payment ended `Completed` and the money added up to the last 
 - Settlement files are not fetched automatically: support starts the comparison for a biller and a day (US-47).
 - PostgreSQL is a single instance; it is the system's real single point of failure.
 
-**Measured** (`nfr-resilience.mjs`, development laptop, 4 workers):
+**Measured** (`nfr-resilience.mjs`, development laptop, 2 workers; ElectroCo gets 10 payments per second, all while AquaCo's are still waiting):
 
-| AquaCo | ElectroCo, 50 payments at once | AquaCo |
+| AquaCo | ElectroCo, 50 payments | AquaCo |
 |---|---|---|
-| takes no payments | 50 of 50 `Completed`, slowest 1,685 ms | 10 of 10 `Unknown`, 1,225.00 EGP on hold |
-| down completely | 50 of 50 `Completed`, slowest 1,131 ms | the inquiry answers `BILLER_TIMEOUT`, no payment is created |
+| takes no payments | 50 of 50 `Completed`, slowest 83 ms | 10 of 10 `Unknown`, 1,225.00 EGP on hold |
+| down completely | 50 of 50 `Completed`, slowest 58 ms | the inquiry answers `BILLER_TIMEOUT`, no payment is created |
 | back | | the re-query returned the money of all 10; none was lost |
+
+The first version sent all 50 ElectroCo payments in the same instant. On CI's 2-core machine the slowest then took 2.5 s, which showed the size of the machine and not a dependency between billers, so they are now spread over 5 s. The 2-second limit did not change.
 
 Preparing this test found two bugs, now fixed: an unreachable biller gave a server error instead of the message of US-21, and a payment interrupted by a stop of the API was never picked up again.
 

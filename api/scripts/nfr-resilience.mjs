@@ -22,6 +22,11 @@ import {
 } from './nfr-lib.mjs';
 
 const LIMIT_MS = 2000;
+/**
+ * 10 payments per second. All 50 in the same instant would measure how many
+ * CPU cores the machine has, not whether ElectroCo waits for AquaCo.
+ */
+const EVERY_MS = 100;
 
 await start();
 const services = await billers();
@@ -31,17 +36,28 @@ const count = (list, state) =>
   list.filter((r) => r.body.state === state).length;
 const slowest = (list) => Math.round(percentile(list.map((r) => r.ms), 1));
 
+/** One ElectroCo payment for each of them, one every EVERY_MS. */
+const payElectroCo = (list) =>
+  Promise.all(
+    list.map(async (c, i) => {
+      await new Promise((r) => setTimeout(r, i * EVERY_MS));
+      return pay(c, 'ElectroCo', services.ElectroCo);
+    }),
+  );
+
 try {
   console.log('AquaCo takes no payments: 10 to AquaCo, 50 to ElectroCo');
   await setBiller('aquaco', 'no-payments');
+  let aquaAnswered = false;
   const aquaWork = Promise.all(
-    people.slice(0, 10).map((c) => pay(c, 'AquaCo', services.AquaCo)),
+    people.slice(0, 10).map((c) =>
+      pay(c, 'AquaCo', services.AquaCo).finally(() => (aquaAnswered = true)),
+    ),
   );
   // ElectroCo's are sent while AquaCo's are waiting for the 10 s timeout.
   await new Promise((r) => setTimeout(r, 5000));
-  const electro = await Promise.all(
-    people.slice(10, 60).map((c) => pay(c, 'ElectroCo', services.ElectroCo)),
-  );
+  const electro = await payElectroCo(people.slice(10, 60));
+  const allWhileWaiting = !aquaAnswered;
   const aqua = await aquaWork;
   const moneyWhileDown = await moneyChecks();
   const unknown = aqua.map((r) => r.body.reference);
@@ -66,9 +82,7 @@ try {
   });
   const answer = await ask.json();
   const refused = await pay(people[61], 'AquaCo', services.AquaCo);
-  const electroAgain = await Promise.all(
-    people.slice(62, 112).map((c) => pay(c, 'ElectroCo', services.ElectroCo)),
-  );
+  const electroAgain = await payElectroCo(people.slice(62, 112));
   const { rows: created } = await db.query(
     `SELECT count(*)::int AS n FROM payments WHERE customer_id = $1`,
     [people[61].id],
@@ -100,6 +114,7 @@ try {
     ],
     [
       ['100% of ElectroCo payments completed', count(electro, 'Completed') === 50 && count(electroAgain, 'Completed') === 50],
+      ['all of them while every AquaCo payment was still waiting', allWhileWaiting],
       ['each within 2 seconds', slowest(electro) <= LIMIT_MS && slowest(electroAgain) <= LIMIT_MS],
       ['every AquaCo payment is Unknown with its 122.50 held', count(aqua, 'Unknown') === 10 && held[0].held === '1225.00'],
       ...moneyWhileDown.map(([name, ok]) => [`while down: ${name}`, ok]),
