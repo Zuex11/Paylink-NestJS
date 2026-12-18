@@ -11,6 +11,7 @@ import {
 } from '../shared/events/domain-events';
 import { TopUpEntity } from '../wallet/entities/top-up.entity';
 import { WalletEntity } from '../wallet/entities/wallet.entity';
+import { Money } from '../shared/money/money';
 import { WalletService } from '../wallet/wallet.service';
 import { BillerServiceEntity } from '../catalog/entities/biller-service.entity';
 import { messageFor, MessageInput } from './domain/messages';
@@ -191,7 +192,7 @@ export class NotificationsService implements DomainEventListener, OnModuleInit {
           amount: payment.amount,
           fee: payment.fee,
           reference: payment.reference,
-          balance: await this.balanceOf(user.id),
+          balance: await this.balanceAfter(event, user.id),
         },
       };
     }
@@ -211,7 +212,7 @@ export class NotificationsService implements DomainEventListener, OnModuleInit {
         input: {
           event: 'TOP_UP',
           amount: topUp.amount,
-          balance: await this.balanceOf(user.id),
+          balance: await this.balanceAfter(event, user.id),
         },
       };
     }
@@ -234,11 +235,17 @@ export class NotificationsService implements DomainEventListener, OnModuleInit {
     };
   }
 
-  private async balanceOf(customerId: string) {
-    const wallet = await this.dataSource.manager.findOneByOrFail(WalletEntity, {
-      userAccountId: customerId,
-      kind: 'CUSTOMER',
-    });
-    return (await this.wallets.balance(wallet.id)).available;
+  /**
+   * The balance right after the event, saved with it, so a message that is
+   * sent late is still right. An event saved by an older version has none:
+   * then it is the balance now.
+   */
+  private async balanceAfter(
+    event: { balance?: string },
+    customerId: string,
+  ): Promise<Money> {
+    return event.balance !== undefined
+      ? Money.of(event.balance)
+      : this.wallets.customerAvailable(customerId);
   }
 }

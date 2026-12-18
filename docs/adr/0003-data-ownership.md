@@ -70,7 +70,7 @@ These reads are accepted. The list is complete: the test fails if a module reads
 | Payments | `user_accounts`, `wallets`, `ledger_entries`, `biller_services` (with `billers`) | Finds the payer's wallet and the biller's type; support sees a payment's ledger entries | Query methods exported by Accounts, Wallet and Catalog |
 | Fraud | `payments` | Counts recent attempts for velocity, one indexed query inside the payment's transaction | A count method exported by Payments |
 | Fees | `billers` | Needs the biller's category to pick the fee rule | The caller passes the category |
-| Notifications | `user_accounts`, `wallets`, `top_ups`, `payments`, `biller_services` (with `billers`) | Events carry only an id, so the text is built from the current rows | Events that carry the data, at the cost of larger events and a versioned format |
+| Notifications | `user_accounts`, `wallets`, `top_ups`, `payments`, `biller_services` (with `billers`) | Events carry ids and the balance after the event; the rest of the text is built from the current rows | Events that carry all the data, at the cost of larger events and a versioned format |
 | Reconciliation | `payments`, `payment_state_changes`, `billers`, `biller_services` | A day's comparison joins all of that day's payments | A read-only view owned by Payments |
 
 ## Consequences

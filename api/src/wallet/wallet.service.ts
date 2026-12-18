@@ -114,6 +114,19 @@ export class WalletService {
     return this.sums(manager ?? this.dataSource.manager, walletId);
   }
 
+  /** What a customer can spend, e.g. for the message after a payment. */
+  async customerAvailable(
+    customerId: string,
+    manager?: EntityManager,
+  ): Promise<Money> {
+    const em = manager ?? this.dataSource.manager;
+    const wallet = await em.findOneByOrFail(WalletEntity, {
+      userAccountId: customerId,
+      kind: 'CUSTOMER',
+    });
+    return (await this.sums(em, wallet.id)).available;
+  }
+
   async entries(walletId: string): Promise<LedgerEntryEntity[]> {
     return this.dataSource.manager.find(LedgerEntryEntity, {
       where: { walletId },

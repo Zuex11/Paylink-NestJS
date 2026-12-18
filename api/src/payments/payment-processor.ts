@@ -154,7 +154,15 @@ export class PaymentProcessor {
         payment.reasonCode = null;
         payment.reason = null;
         // Saved with the payment; a duplicate never gets here (NOT-05).
-        await this.events.record(em, { type: 'PAYMENT_COMPLETED', paymentId });
+        const balance = await this.wallets.customerAvailable(
+          payment.customerId,
+          em,
+        );
+        await this.events.record(em, {
+          type: 'PAYMENT_COMPLETED',
+          paymentId,
+          balance: balance.toString(),
+        });
       },
     );
     this.events.flush(); // after the commit (NOT-03)
