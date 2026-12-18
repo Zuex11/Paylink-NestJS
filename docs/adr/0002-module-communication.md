@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Proposed (to be accepted by Mohammed Ahmed, architecture lead) |
+| **Status** | Proposed (to be accepted by Yomna Abbas, architecture lead in Phase 2) |
 | **Date** | 2026-12-18 |
 | **Related** | ADR 0001, ADR 0003, NOT-03, NOT-05, CB-05, brief section 3 item 4 (event-driven evolution) |
 
@@ -31,25 +31,31 @@ Payments publishes `PAYMENT_COMPLETED`; listeners in the same process react.
 
 - **+** Durable queues and persistent messages survive a restart of the API; each consumer has its own queue, so a slow consumer does not slow others.
 - **+** At-least-once delivery with acknowledgements after the handler finishes.
-- **-** One more container to run and to health-check (it caused our first CI failure: the API connected before RabbitMQ was listening).
+- **-** One more container that can be down or restart on its own, so the API must reconnect (it caused a CI failure: the API connected before RabbitMQ was listening).
 - **-** At-least-once means duplicates: every consumer must be idempotent.
 
-### D. A database outbox (events written to a table in the payment's transaction, sent by a poller)
+### D. A database outbox in front of B or C (events written to a table in the payment's transaction, then sent)
 
-- **+** No event can be lost between the commit and the publish.
-- **-** More code (outbox table, poller, cleanup) and polling delay; still needs a transport.
+- **+** No event is lost between the commit and the publish, or while the broker is down.
+- **-** One more table and a relay; it still needs a transport, and an event can be sent twice.
 
 ## Decision
 
 - **Direct calls (A) for anything that decides a payment:** Payments calls Fees (quote), Catalog (service and limits), Wallet (hold, charge, refund) and Billers (`BillerGateway`) through their exported services, inside or around one transaction (ADR 0001).
-- **Events (B, then C) for side effects:** `DomainEvents` is our Observer. Publishers (`PaymentProcessor`, `TopUpNetCallbacks`, `TopUpsService`, `AccountsService`) call `publish()` **after the transaction commits**, so a rolled-back payment never notifies anyone. Subscribers are Notifications (queue `notifications`) and Reconciliation (queue `reconciliation`).
-- The transport is chosen by configuration: with `RABBITMQ_URL` set, events go through RabbitMQ (durable topic exchange `paylink.events`, one durable queue per consumer, persistent messages, ack after the handler, nack and requeue on failure); without it, in-process delivery is used (unit and most integration tests).
-- Consumers are idempotent: Notifications deduplicates by event type and payment reference (NOT-05); the reconciliation flag for a conflicting callback is written once per payment.
-- **Not chosen now: the outbox (D).** See consequences.
+- **Events (D in front of C) for side effects.** `DomainEvents` is our Observer. Publishers (`PaymentProcessor`, `TopUpNetCallbacks`, `TopUpsService`, `AccountsService`) call `record()` **inside their transaction**, so the event is saved in `outbox_events` together with the change or not at all. A rolled-back payment never notifies anyone. After the commit they call `flush()`, which wakes the relay.
+- **The relay** sends the waiting events in order and marks them published. It also runs every second and at start-up, so an event left by a crash or a broker outage is sent later. It locks the rows it sends (`FOR UPDATE SKIP LOCKED`), so several API instances do not send the same event.
+- **The transport** is chosen by configuration. With `RABBITMQ_URL`: durable topic exchange `paylink.events`, one durable queue per consumer, persistent messages, publisher confirms, ack after the handler, nack and requeue on failure. Without it: in-process delivery (most tests). Both sit behind the same outbox.
+- **Consumers are idempotent, enforced by unique indexes:** one notification per event, reference and channel (NOT-05); one conflicting-callback flag per payment (CB-05).
+- Subscribers: Notifications (queue `notifications`) and Reconciliation (queue `reconciliation`, only for conflicting callbacks; the settlement comparison uses no events).
+
+We first chose C without D and accepted that a crash could lose an event. Reviewing that decision against the SPECs changed it: US-43 is a Must and NOT-05 says an event notifies exactly once, so a lost event breaks a requirement. The review also found that the RabbitMQ connection was never reopened after a drop.
 
 ## Consequences
 
-- **Easier:** adding a listener (for example a future analytics module) changes no publisher; Notifications and Reconciliation are ready to move to their own process because they already read from their own queues.
-- **Harder:** debugging spans a queue; tests must wait for delivery (`DomainEvents.idle()` in tests).
-- **Known gap, accepted for Phase 2:** an event is published after commit, so if the API process dies **between** the commit and the publish, that event is lost (for example, a completed payment with no SMS). The payment itself is safe and correct. The fix is the outbox (option D); it is the first item to do if notifications become a requirement we must guarantee.
-- **Operational:** RabbitMQ must be healthy before the API connects; compose uses `rabbitmq-diagnostics check_port_connectivity`, and the transport retries the connection (`RABBITMQ_CONNECT_ATTEMPTS`).
+- **Easier:** adding a listener (for example a future analytics module) changes no publisher. A broker outage never fails a payment or stops the API; events wait in the outbox.
+- **Harder:** debugging spans a table and a queue; tests must wait for delivery (`DomainEvents.idle()`).
+- **At least once, not exactly once:** a crash between sending an event and marking it sends it again. The unique indexes make that harmless inside PayLink. One case remains: if the API dies after the SMS provider accepted a message and before we saved that, the SMS is sent twice. Avoiding it needs a provider that accepts an idempotency key.
+- **Order:** the relay sends in the order events were saved, but a redelivered message can arrive late. No consumer depends on order: a payment has only one final result (`Completed` or `Refunded`), so "completed" and "failed" can never both be sent for it.
+- **In-process delivery** has no redelivery after a handler fails; it is for tests and simple local runs only. Compose always uses RabbitMQ.
+- **Not built:** deleting old published rows from `outbox_events`. A partial index keeps the relay fast, but the table grows.
+- **How it is tested:** `outbox.int-spec.ts` (rollback, crash, outage, two instances), `rabbitmq.transport.spec.ts` (reconnect, with a fake broker), `rabbitmq.int-spec.ts` (a real broker, CI only).

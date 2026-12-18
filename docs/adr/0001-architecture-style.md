@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Proposed (to be accepted by Mohammed Ahmed, architecture lead) |
+| **Status** | Proposed (to be accepted by Yomna Abbas, architecture lead in Phase 2) |
 | **Date** | 2026-12-18 |
 | **Related** | ADR 0002 (communication), ADR 0003 (data ownership), NFR-1, NFR-4, `quality-analysis.md` |
 
@@ -26,7 +26,7 @@ Constraints: a team of 3 students, about 4 weeks for Phase 2, one laptop with no
 - **+** Each module is a NestJS module that exports only its services; Biller Integration hides each biller behind the `BillerGateway` port (hexagonal style at the edge), which is why ElectroCo v2 changed one adapter.
 - **+** One image, one process to debug, one place for logs.
 - **-** The modules scale and fail together: a crash takes down everything.
-- **-** Boundaries inside one process are easy to break (see ADR 0003 for where we did).
+- **-** Boundaries inside one process are easy to break, so they need a check (see ADR 0003).
 
 ### C. Microservices (a service and a database per module)
 
@@ -42,5 +42,5 @@ Constraints: a team of 3 students, about 4 weeks for Phase 2, one laptop with no
 
 - **Easier:** money correctness (one transaction), testing (integration tests run the real modules against a real PostgreSQL), the ElectroCo v2 change (one adapter, one line in the factory, configuration).
 - **Harder:** scaling one hot module alone; isolating failures (mitigated for billers by the timeout decorator, see `quality-analysis.md`).
-- **Accepted cost:** module boundaries are enforced by NestJS module exports and code review, not by the network. ADR 0003 lists the places where a module reads another module's tables.
-- **Way out:** because modules already talk through services and events, a module such as Notifications can later be moved to its own process; it already consumes from its own RabbitMQ queue.
+- **Accepted cost:** module boundaries are not enforced by the network. NestJS exports limit which services a module can use, but not which tables it can query, so `api/src/architecture.spec.ts` checks table access in CI (ADR 0003).
+- **Way out:** because modules already talk through services and events, a module such as Notifications can later be moved to its own process; it already consumes from its own RabbitMQ queue. The tables it reads today (ADR 0003) would first have to become calls or copies.

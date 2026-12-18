@@ -163,7 +163,7 @@ return new TimeoutGateway(make(), timeoutMs);
 **Prompt and answer (row 41).** "Decorator: a timeout wrapper around any gateway, the timeout read when the payment is sent (PAY-07), and a late answer still resolves the payment." The AI wrote `TimeoutGateway`, which implements `BillerGateway`, wraps another one, and races each call against a timer; for a payment it hands back the still-running call as `late`, so a late answer can still complete or refund it.
 
 **Critique.**
-- **Correctness (risk):** the timer stops the **waiting**, not the **request**. After 10 s the HTTP call to the biller keeps running, because the adapters pass no `AbortSignal` to `fetch`. For a payment that is wanted (the late answer resolves it), but for an inquiry the late result is thrown away and the connection stays open. Under a biller that hangs, open connections pile up. A fix is an `AbortController` for inquiries and re-queries.
+- **Correctness (risk):** the timer stopped the **waiting**, not the **request**. In the first version, after 10 s the HTTP call to the biller kept running, because the adapters passed no `AbortSignal` to `fetch`. For a payment that is wanted (the late answer resolves it), but for an inquiry the late result was thrown away and the connection stayed open. **Fixed:** inquiries and re-queries now get an `AbortSignal` and are cancelled at the timeout; `timeout.gateway.spec.ts` checks it against a server that never answers.
 - **Correctness (good):** the late-answer handling in `PaymentProcessor.apply` has a `.catch`, so a late failure is logged, not an unhandled rejection that would crash Node.
 - **Simplicity (good):** adapters contain no timeout code at all.
 
@@ -232,23 +232,22 @@ publish(event: DomainEvent): void {
 
 Listeners lived in memory; a restart lost undelivered events.
 
-**Prompt and answer (rows 43 and 45).** Row 43 asked for the Observer: "payments, top-ups and verification publish events after commit and Notifications subscribes". Row 45 asked to "put RabbitMQ behind the existing event bus" without changing publishers. The AI kept `publish()` and `subscribe()` and added a transport chosen by configuration (in-process or RabbitMQ), with one durable queue per consumer and acknowledgement after the handler.
+**Prompt and answer (rows 43 and 45).** Row 43 asked for the Observer: "payments, top-ups and verification publish events after commit and Notifications subscribes". Row 45 asked to "put RabbitMQ behind the existing event bus" without changing publishers. The AI kept the bus interface and added a transport chosen by configuration (in-process or RabbitMQ), with one durable queue per consumer and acknowledgement after the handler.
 
 **Critique.**
 - **Correctness:** the AI's first `idle()` (used by tests to wait for delivery) returned before delivery had even started, because publishing happened one tick later; a unit test caught it, fixed by tracking publishes in flight. The first commit message also claimed CI had tested RabbitMQ when nothing had been pushed; corrected before pushing.
-- **Correctness (accepted gap):** events are published after commit, so a crash between the commit and the publish loses that event (a payment with no SMS). Money is never affected. The fix is an outbox table (ADR 0002).
+- **Correctness (risk, fixed):** events were published after the commit, so a crash in between lost the event (a payment with no SMS), which breaks NOT-05. The AI also never reopened a dropped RabbitMQ connection, and without an `error` listener a drop would have ended the API. Events are now saved in an outbox table inside the payment's transaction, and the transport reconnects (ADR 0002).
 - **Consistency:** a CI run with RabbitMQ failed: the API connected before RabbitMQ accepted connections. Fixed with a stricter health check and a connection retry.
 
 **Final code** (`domain-events.ts`, shortened):
 
 ```ts
-/** Never throws into the publisher: its change is already committed. */
-publish(event: DomainEvent): void {
-  const stamped = { ...event, id: event.id ?? randomUUID() };
-  const work = this.ready.then(() => this.transport.publish(stamped))
-    .catch((error) => this.logger.error(`could not publish ${event.type}: ${String(error)}`));
-  this.publishing.add(work);
+/** Saves the event in the caller's transaction. Call flush() after the commit. */
+async record(em: EntityManager, event: DomainEvent): Promise<void> {
+  const id = event.id ?? randomUUID();
+  await em.insert(OutboxEventEntity, { id, type: event.type, payload: { ...event, id } });
 }
+// flush() wakes the relay: it sends the waiting rows through the transport, then marks them
 ```
 
 ---
@@ -262,7 +261,7 @@ publish(event: DomainEvent): void {
 **Prompt and answer (row 46).** "Chain of Responsibility: several checks look at one request in a fixed order and the first that fails decides, so support block -> temporary block -> velocity, each a small class passing the request on; payments use the whole chain, top-ups the first two links." The AI wrote an abstract `FraudCheck` with a `then(next)` method to link checks, three check classes, and `paymentChecks()` / `topUpChecks()`.
 
 **Critique.**
-- **Correctness (risk found while writing these notes):** the method that links two checks is named `then`. In JavaScript any object with a `then` method is treated as a promise ("thenable"). If a `FraudCheck` is ever returned from an `async` function or passed to `await`, JavaScript calls `check.then(resolve, reject)`, which just stores `resolve` as the next link, and the `await` never finishes. We checked it: an `async` function returning such an object hangs. Today the chain is only used synchronously (`paymentChecks().check(...)`), so nothing hangs yet, but it is a trap for the next developer. Fix: rename `then` to `setNext`.
+- **Correctness (risk found while writing these notes, fixed):** the method that links two checks was named `then`. In JavaScript any object with a `then` method is treated as a promise ("thenable"). If a `FraudCheck` was ever returned from an `async` function or passed to `await`, JavaScript calls `check.then(resolve, reject)`, which just stores `resolve` as the next link, and the `await` never finishes. We checked it: an `async` function returning such an object hangs. The chain was only used synchronously (`paymentChecks().check(...)`), so nothing hung, but it was a trap for the next developer. Renamed to `setNext`, with a test that awaits a chain.
 - **Consistency:** two links **throw** (blocked accounts: no payment is created) and one **returns** a rejection (velocity: a `Rejected` payment is created, VEL-04). The SPEC needs both outcomes, but a new link's author must know which style to use; the base class does not say.
 - **Correctness (SPEC):** the AI's velocity SPEC row #4 first gave 25.00 for "3 payments held" although 3 x 12.50 = 37.50; corrected to 40.00 before any test was written.
 
@@ -271,14 +270,14 @@ publish(event: DomainEvent): void {
 ```ts
 export abstract class FraudCheck {
   private next?: FraudCheck;
-  then(next: FraudCheck): FraudCheck { this.next = next; return next; }   // see critique
+  setNext(next: FraudCheck): FraudCheck { this.next = next; return next; }   // not then(): see critique
   check(ctx: FraudContext): Promise<VelocityRejection | null> {
     return this.next ? this.next.check(ctx) : Promise.resolve(null);
   }
 }
 export function paymentChecks(): FraudCheck {
   const first = new SupportBlockCheck();
-  first.then(new TemporaryBlockCheck()).then(new VelocityCheck());
+  first.setNext(new TemporaryBlockCheck()).setNext(new VelocityCheck());
   return first;
 }
 ```
