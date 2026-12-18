@@ -2,7 +2,8 @@
 //
 // Three billers with deliberately different formats, so PayLink's Biller
 // Integration module has real differences to hide:
-//   ElectroCo  REST/JSON, answers at once
+//   ElectroCo  REST/JSON API v2: amounts in piasters, every request
+//              signed (HMAC-SHA256), answers at once
 //   AquaCo     XML over HTTP, answers after 2 to 4 seconds
 //   TopUpNet   asynchronous: answers 202 at once, then calls PayLink back
 //              with a signed result (HMAC-SHA256 of the body)
@@ -17,10 +18,11 @@
 //   ElectroCo meter ending in 6666           -> paid, but a re-query of it
 //                                              answers after the timeout
 //   TopUpNet mobile ending in 22             -> the callback is sent twice
-import { createHmac, randomUUID } from 'node:crypto';
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import http from 'node:http';
 
-const ELECTROCO_BILL = '350.00';
+const ELECTROCO_BILL_PIASTERS = '35000'; // 350.00 EGP (ECV2-02)
+const FIVE_MINUTES = 5 * 60 * 1000;
 const AQUACO_BILL = '120.00';
 
 /** The calendar day in Cairo, "YYYY-MM-DD": settlement files use it (REC-01). */
@@ -35,9 +37,10 @@ export function cairoDate(at = new Date()) {
  * @param {number} options.delayScale     1 = real delays, 0 = instant (tests)
  * @param {number} options.callbackDelayMs how long TopUpNet waits before calling back
  * @param {string} options.topUpNetSecret  the shared secret for callback signatures (CB-08)
+ * @param {string} options.electroCoSecret the shared secret ElectroCo v2 checks request signatures with (ECV2-03)
  * @param {number} options.timeoutMs       how long the "slow" ElectroCo meter takes to answer
  */
-export function createServer({ delayScale = 1, callbackDelayMs = 2000, topUpNetSecret, timeoutMs = 12000 }) {
+export function createServer({ delayScale = 1, callbackDelayMs = 2000, topUpNetSecret, electroCoSecret, timeoutMs = 12000 }) {
   /** reference -> { amount, status: 'PAID' | 'REFUSED' | 'FAILED', date } per biller */
   const received = { electroco: new Map(), aquaco: new Map(), topupnet: new Map() };
   const record = (biller, reference, amount, status, account = '') =>
@@ -46,43 +49,54 @@ export function createServer({ delayScale = 1, callbackDelayMs = 2000, topUpNetS
   const routes = [
     ['GET', /^\/health$/, (req, res) => sendJson(res, 200, { status: 'ok' })],
 
-    // ---- ElectroCo: REST/JSON ----
-    ['GET', /^\/electroco\/bills\/(\d+)$/, async (req, res, [meter]) => {
+    // ---- ElectroCo API v2: REST/JSON, piasters, signed requests ----
+    // v1 is retired (ECV2-01); every route checks the signature first.
+    ['GET', /^\/electroco\/v2\/bills\/(\d+)$/, async (req, res, [meter]) => {
+      if (!(await electroCoSigned(req))) return electroCoUnsigned(res);
       if (meter.endsWith('0000')) {
-        return sendJson(res, 404, { errorCode: 'E404', message: 'No bill for this meter' });
+        return sendJson(res, 404, { result: 'DECLINED', error: { code: 'E404', message: 'No bill for this meter' } });
       }
       if (meter.endsWith('9999')) {
         await sleep(timeoutMs);
       }
-      return sendJson(res, 200, { meterNumber: meter, amountDue: ELECTROCO_BILL });
+      return sendJson(res, 200, { meter_id: meter, due_piasters: ELECTROCO_BILL_PIASTERS });
     }],
-    ['POST', /^\/electroco\/payments$/, async (req, res) => {
-      const { reference, meterNumber = '', amount } = await readJson(req);
-      if (meterNumber.endsWith('0000')) {
+    ['POST', /^\/electroco\/v2\/payments$/, async (req, res) => {
+      const raw = await readText(req);
+      if (!(await electroCoSigned(req, raw))) return electroCoUnsigned(res);
+      const { client_ref: reference, meter_id: meter = '', amount_piasters: amount } = JSON.parse(raw || '{}');
+      const declined = (code, message) => sendJson(res, 422, { result: 'DECLINED', error: { code, message } });
+      if (meter.endsWith('0000')) {
         record('electroco', reference, amount, 'REFUSED');
-        return sendJson(res, 422, { status: 'REFUSED', errorCode: 'E101', message: 'Account closed' });
+        return declined('E101', 'Account closed');
       }
-      if (meterNumber.endsWith('8888')) {
+      if (meter.endsWith('8888')) {
         record('electroco', reference, amount, 'REFUSED');
-        return sendJson(res, 422, { status: 'REFUSED', errorCode: 'E999', message: 'Unexpected error' });
+        return declined('E999', 'Unexpected error');
       }
-      if (meterNumber.endsWith('7777')) {
+      if (meter.endsWith('7777')) {
         record('electroco', reference, amount, 'REFUSED');
         await sleep(timeoutMs);
-        return sendJson(res, 422, { status: 'REFUSED', errorCode: 'E101', message: 'Account closed' });
+        return declined('E101', 'Account closed');
       }
-      record('electroco', reference, amount, 'PAID', meterNumber);
-      if (meterNumber.endsWith('9999')) {
+      record('electroco', reference, amount, 'PAID', meter);
+      if (meter.endsWith('9999')) {
         await sleep(timeoutMs);
       }
-      return sendJson(res, 200, { status: 'PAID', receipt: `EC-${randomUUID().slice(0, 8)}` });
+      return sendJson(res, 200, { result: 'ACCEPTED', receipt_no: `EC-${randomUUID().slice(0, 8)}` });
     }],
-    ['GET', /^\/electroco\/payments\/([^/]+)$/, async (req, res, [reference]) => {
+    ['GET', /^\/electroco\/v2\/payments\/([^/]+)$/, async (req, res, [reference]) => {
+      if (!(await electroCoSigned(req))) return electroCoUnsigned(res);
       const payment = received.electroco.get(reference);
       if (payment?.account.endsWith('6666')) {
         await sleep(timeoutMs);
       }
-      sendJson(res, 200, { reference, status: payment?.status ?? 'NOT_FOUND' });
+      const state = { PAID: 'ACCEPTED', REFUSED: 'DECLINED' }[payment?.status] ?? 'UNKNOWN_REF';
+      sendJson(res, 200, { client_ref: reference, state });
+    }],
+    ['GET', /^\/electroco\/v2\/settlement$/, async (req, res) => {
+      if (!(await electroCoSigned(req))) return electroCoUnsigned(res);
+      settlementCsv(res, 'electroco', req, 'client_ref,amount_piasters,date');
     }],
 
     // ---- AquaCo: XML over HTTP, 2 to 4 seconds ----
@@ -130,14 +144,36 @@ export function createServer({ delayScale = 1, callbackDelayMs = 2000, topUpNetS
       sendJson(res, 200, { reference, status: received.topupnet.get(reference)?.status ?? 'NOT_FOUND' })],
 
     // ---- Daily settlement file per biller (REC-01): what it received ----
-    ['GET', /^\/(electroco|aquaco|topupnet)\/settlement$/, (req, res, [biller]) => {
-      const date = new URL(req.url, 'http://x').searchParams.get('date') ?? cairoDate();
-      const lines = [...received[biller]]
-        .filter(([, p]) => p.status === 'PAID' && p.date === date)
-        .map(([reference, p]) => `${reference},${p.amount},${p.date}`);
-      res.writeHead(200, { 'content-type': 'text/csv' }).end(['reference,amount,date', ...lines].join('\n'));
-    }],
+    ['GET', /^\/(aquaco|topupnet)\/settlement$/, (req, res, [biller]) =>
+      settlementCsv(res, biller, req, 'reference,amount,date')],
   ];
+
+  /** The day's PAID payments as CSV, amounts as the biller received them. */
+  function settlementCsv(res, biller, req, header) {
+    const date = new URL(req.url, 'http://x').searchParams.get('date') ?? cairoDate();
+    const lines = [...received[biller]]
+      .filter(([, p]) => p.status === 'PAID' && p.date === date)
+      .map(([reference, p]) => `${reference},${p.amount},${p.date}`);
+    res.writeHead(200, { 'content-type': 'text/csv' }).end([header, ...lines].join('\n'));
+  }
+
+  /**
+   * ECV2-03/04: the signature is the hex HMAC-SHA256 of
+   * METHOD \n PATH_AND_QUERY \n TIMESTAMP \n BODY with the shared secret,
+   * and the timestamp must be within 5 minutes of this server's clock.
+   */
+  async function electroCoSigned(req, body = '') {
+    const timestamp = req.headers['x-electroco-timestamp'] ?? '';
+    const signature = String(req.headers['x-electroco-signature'] ?? '');
+    if (!/^\d+$/.test(timestamp) || Math.abs(Date.now() - Number(timestamp)) > FIVE_MINUTES) {
+      return false;
+    }
+    const expected = createHmac('sha256', electroCoSecret)
+      .update(`${req.method}\n${req.url}\n${timestamp}\n${body}`)
+      .digest('hex');
+    return signature.length === expected.length
+      && timingSafeEqual(Buffer.from(signature), Buffer.from(expected));
+  }
 
   return http.createServer(async (req, res) => {
     const path = new URL(req.url, 'http://x').pathname;
@@ -178,4 +214,6 @@ const readText = (req) => new Promise((resolve, reject) => {
 });
 const readJson = async (req) => JSON.parse((await readText(req)) || '{}');
 const sendJson = (res, status, body) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+const electroCoUnsigned = (res) =>
+  sendJson(res, 401, { result: 'DECLINED', error: { code: 'E401', message: 'Signature check failed' } });
 const sendXml = (res, status, body) => res.writeHead(status, { 'content-type': 'application/xml' }).end(body);

@@ -38,6 +38,8 @@ services:
       # Shared secret for TopUpNet callback signatures (CB-08); set a real
       # one in .env for anything but local development.
       TOPUPNET_SECRET: ${TOPUPNET_SECRET:-local-dev-only-topupnet-secret}
+      # ElectroCo v2 checks a signature on every request (ECV2-03).
+      ELECTROCO_SECRET: ${ELECTROCO_SECRET:-local-dev-only-electroco-secret}
       CALLBACK_DELAY_MS: ${CALLBACK_DELAY_MS:-2000}
     ports:
       - "4000:4000"
@@ -49,6 +51,7 @@ services:
       DATABASE_URL: postgres://${POSTGRES_USER:-paylink}:${POSTGRES_PASSWORD:-paylink_dev_password}@db:5432/${POSTGRES_DB:-paylink}
       MOCK_BILLERS_URL: http://mock-billers:4000
       TOPUPNET_SECRET: ${TOPUPNET_SECRET:-local-dev-only-topupnet-secret}
+      ELECTROCO_SECRET: ${ELECTROCO_SECRET:-local-dev-only-electroco-secret}
       PUBLIC_URL: http://api:3000
       RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
     ports:

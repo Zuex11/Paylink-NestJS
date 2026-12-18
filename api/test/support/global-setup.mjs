@@ -28,11 +28,13 @@ export default async function globalSetup() {
   // (meters ending 9999 / 7777) of 1.5 s, so a test can set the biller
   // timeout to 1 s instead of waiting 10 s.
   process.env.TOPUPNET_SECRET = 'test-only-topupnet-secret';
+  process.env.ELECTROCO_SECRET = 'test-only-electroco-secret';
   const billers = createServer({
     delayScale: 0,
     callbackDelayMs: 50,
     timeoutMs: 1500,
     topUpNetSecret: process.env.TOPUPNET_SECRET,
+    electroCoSecret: process.env.ELECTROCO_SECRET,
   });
   await new Promise((resolve) => billers.listen(MOCK_BILLERS_PORT, resolve));
   globalThis.__PAYLINK_BILLERS__ = billers;
