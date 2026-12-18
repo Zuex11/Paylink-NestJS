@@ -5,6 +5,7 @@ import { CatalogModule } from '../catalog/catalog.module';
 import { FeesModule } from '../fees/fees.module';
 import { WalletModule } from '../wallet/wallet.module';
 import { CheckoutService } from './checkout.service';
+import { HistoryController } from './history.controller';
 import { PaymentProcessor } from './payment-processor';
 import { PaymentsController } from './payments.controller';
 import { PaymentsService } from './payments.service';
@@ -23,7 +24,11 @@ import {
     CatalogModule,
     BillersModule,
   ],
-  controllers: [PaymentsController, TopUpNetCallbacksController],
+  controllers: [
+    PaymentsController,
+    HistoryController,
+    TopUpNetCallbacksController,
+  ],
   providers: [
     PaymentsService,
     PaymentProcessor,

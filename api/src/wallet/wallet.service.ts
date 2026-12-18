@@ -114,6 +114,18 @@ export class WalletService {
     return this.sums(manager ?? this.dataSource.manager, walletId);
   }
 
+  /** The signed-in user's wallet: an agent's is the float. */
+  async ownWallet(user: { id: string; role: string }): Promise<string> {
+    const wallet = await this.dataSource.manager.findOneBy(WalletEntity, {
+      userAccountId: user.id,
+      kind: user.role === 'AGENT' ? 'AGENT_FLOAT' : 'CUSTOMER',
+    });
+    if (!wallet) {
+      throw new Error('WALLET_NOT_FOUND');
+    }
+    return wallet.id;
+  }
+
   /** What a customer can spend, e.g. for the message after a payment. */
   async customerAvailable(
     customerId: string,

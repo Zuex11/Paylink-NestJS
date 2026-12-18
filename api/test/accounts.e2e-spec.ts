@@ -286,11 +286,11 @@ describe('US-05, US-06, US-09, US-10: card top-ups', () => {
       available: '500.00',
       held: '0.00',
     });
-    const history = (
+    const { items } = (
       await api().get('/wallet/history').set(auth(sara.token)).expect(200)
-    ).body as { type: string; amount: string }[];
-    expect(history.map((e) => [e.type, e.amount])).toEqual([
-      ['TOPUP', '500.00'],
+    ).body as { items: { type: string; amount: string }[] };
+    expect(items.map((i) => [i.type, i.amount])).toEqual([
+      ['TOP_UP', '500.00'],
     ]);
   });
 

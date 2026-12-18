@@ -44,7 +44,14 @@ const ALLOWED_READS: Record<string, string[]> = {
     'payments',
     'biller_services',
   ],
-  payments: ['user_accounts', 'wallets', 'ledger_entries', 'biller_services'],
+  payments: [
+    'user_accounts',
+    'wallets',
+    'ledger_entries',
+    'billers',
+    'biller_services',
+    'notifications',
+  ],
   reconciliation: [
     'payments',
     'payment_state_changes',

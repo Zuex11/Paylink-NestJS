@@ -42,7 +42,7 @@ PayLink has 21 tables. Money correctness (NFR-1) needs the wallet, its ledger en
 | Notifications | `notifications`, `message_templates` |
 | Reconciliation | `settlement_files`, `settlement_lines`, `reconciliation_differences` |
 | Settings | `business_settings`: limits, timeouts and retry delays; written by migrations, read by the modules that apply them |
-| Audit (shared) | `audit_records`: every module **appends**, nobody updates |
+| Audit (shared) | `audit_records`: every module **appends**, nobody updates (a trigger refuses it) |
 | Events (shared) | `outbox_events`: written only through `DomainEvents` (ADR 0002) |
 
 Balances are never stored: a balance is the sum of the wallet's ledger entries per bucket (available, held, owed).
@@ -67,7 +67,7 @@ These reads are accepted. The list is complete: the test fails if a module reads
 
 | Module | Reads | Why we accept it | Cleaner alternative |
 |---|---|---|---|
-| Payments | `user_accounts`, `wallets`, `ledger_entries`, `biller_services` (with `billers`) | Finds the payer's wallet and the biller's type; support sees a payment's ledger entries | Query methods exported by Accounts, Wallet and Catalog |
+| Payments | `user_accounts`, `wallets`, `ledger_entries`, `biller_services`, `billers`, `notifications` | Finds the payer's wallet and the biller's type; the history shows one line per payment with its biller (US-04); support sees a payment's ledger entries and notifications (US-41) | Query methods exported by Accounts, Wallet, Catalog and Notifications |
 | Fraud | `payments` | Counts recent attempts for velocity, one indexed query inside the payment's transaction | A count method exported by Payments |
 | Fees | `billers` | Needs the biller's category to pick the fee rule | The caller passes the category |
 | Notifications | `user_accounts`, `wallets`, `top_ups`, `payments`, `biller_services` (with `billers`) | Events carry ids and the balance after the event; the rest of the text is built from the current rows | Events that carry all the data, at the cost of larger events and a versioned format |
