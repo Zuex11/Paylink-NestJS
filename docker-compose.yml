@@ -52,6 +52,10 @@ services:
       MOCK_BILLERS_URL: http://mock-billers:4000
       TOPUPNET_SECRET: ${TOPUPNET_SECRET:-local-dev-only-topupnet-secret}
       ELECTROCO_SECRET: ${ELECTROCO_SECRET:-local-dev-only-electroco-secret}
+      JWT_SECRET: ${JWT_SECRET:-local-dev-only-not-a-real-secret}
+      # Decision B3: the first admin, created at start-up if no admin exists.
+      INITIAL_ADMIN_PHONE: ${INITIAL_ADMIN_PHONE:-01000000001}
+      INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:-local-dev-only-admin}
       PUBLIC_URL: http://api:3000
       RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
     ports:

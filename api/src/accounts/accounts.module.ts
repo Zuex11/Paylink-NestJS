@@ -8,6 +8,7 @@ import {
   VerificationController,
 } from './accounts.controller';
 import { AccountsService } from './accounts.service';
+import { InitialAdmin } from './initial-admin';
 import { MockSmsProvider } from './sms.provider';
 
 /**
@@ -30,6 +31,7 @@ import { MockSmsProvider } from './sms.provider';
   ],
   providers: [
     AccountsService,
+    InitialAdmin,
     MockSmsProvider,
     { provide: APP_GUARD, useClass: AuthGuard },
   ],

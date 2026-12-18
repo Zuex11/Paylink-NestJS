@@ -111,12 +111,28 @@ it('the phone belongs to a customer -> refuses to start; the customer is not pro
 });
 
 it('two API instances starting at the same moment -> exactly one admin', async () => {
-  const results = await Promise.all(
-    Array.from({ length: 5 }, () =>
-      new InitialAdmin(ds).ensure(PHONE, PASSWORD),
-    ),
-  );
-  expect(results.filter((r) => r === 'created')).toHaveLength(1);
-  expect(results.filter((r) => r === 'exists')).toHaveLength(4);
-  expect(await admins()).toHaveLength(1);
+  // Test-only: a slow insert, AFTER the "is there an admin?" check, so all
+  // 5 start-ups have checked before the first one commits. Without the
+  // lock, several would try to create the admin.
+  await ds.query(`
+    CREATE FUNCTION slow_insert() RETURNS trigger AS $$
+    BEGIN PERFORM pg_sleep(0.3); RETURN NEW; END $$ LANGUAGE plpgsql;
+    CREATE TRIGGER slow_insert BEFORE INSERT ON user_accounts
+      FOR EACH ROW EXECUTE FUNCTION slow_insert();`);
+  try {
+    const results = await Promise.allSettled(
+      Array.from({ length: 5 }, () =>
+        new InitialAdmin(ds).ensure(PHONE, PASSWORD),
+      ),
+    );
+    const values = results.map((r) =>
+      r.status === 'fulfilled' ? r.value : String(r.reason),
+    );
+    expect(values.filter((v) => v === 'created')).toHaveLength(1);
+    expect(values.filter((v) => v === 'exists')).toHaveLength(4);
+    expect(await admins()).toHaveLength(1);
+  } finally {
+    await ds.query(`DROP TRIGGER slow_insert ON user_accounts;
+                    DROP FUNCTION slow_insert();`);
+  }
 });
