@@ -88,6 +88,8 @@ Set in `.env` (copy `.env.example`); every value has a local default in `docker-
 | `TOPUPNET_SECRET` | Shared secret for TopUpNet callback signatures |
 | `ELECTROCO_SECRET` | Shared secret for ElectroCo v2 request signatures |
 | `JWT_SECRET` | Signs sessions (15 minutes) |
+| `API_WORKERS` | Copies of the API behind one port (default 4 in Docker), to use more than one CPU core |
+| `RATE_LIMIT` | Requests per minute from one client, counted by each worker (default 100) |
 
 Business rules (fees, limits, timeouts, retry delays) are in the database (`fee_rules`, `promotions`, `business_settings`), seeded by migrations.
 
@@ -104,6 +106,7 @@ Business rules (fees, limits, timeouts, retry delays) are in the database (`fee_
 | `docs/spec/` | Testable rules (SPECs) the tests are checked against |
 | `docs/design/` | PlantUML diagrams and the design pattern notes |
 | `docs/adr/` | Architecture decision records and the quality analysis |
+| `scripts/test-nfr.sh` | Measures the load (NFR-2) and one biller being down (NFR-3) on a stack of its own |
 | `scripts/paylink.sh` | Deploy, rollback and status, by hand or from the pipeline |
 | `docs/deployment.md` | How the pipeline deploys, the health check and the rollback step |
 | `docs/deployment-comparison.md` | Local deployment vs two cloud options |
